@@ -4,7 +4,17 @@
      rendering, GetPage, resources, or explicitly authored links. */ -}}
 {{- $hidden := false -}}
 {{- $visible := false -}}
-{{- range .AllTranslations -}}
+{{- /* AllTranslations omits render:never pages. GetPage still resolves a
+     peer at the same content path, even when list:never also excludes it
+     from public collections. Inspect the current page explicitly too. */ -}}
+{{- $pages := union (slice .) .AllTranslations -}}
+{{- $page := . -}}
+{{- range hugo.Sites -}}
+  {{- with .GetPage $page.Path -}}
+    {{- if eq .TranslationKey $page.TranslationKey }}{{ $pages = union $pages (slice .) }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- range $pages -}}
   {{- if isset .Params "hidden" -}}
     {{- if ne (printf "%T" .Params.hidden) "bool" -}}
       {{- warnf "front matter hidden must be a boolean at %s; hiding all translations" .Path -}}

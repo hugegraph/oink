@@ -1,7 +1,13 @@
 {{- /* Use relative switch links on a shared host and absolute canonical URLs
        for hreflang. Missing translations target the language home page. */ -}}
 {{- $pages := dict -}}
-{{- range .AllTranslations -}}
+{{- $translations := .AllTranslations -}}
+{{- /* A public taxonomy page must not advertise a translation whose only
+     members are hidden. Direct hidden readers still keep their translations. */ -}}
+{{- if not (partialCached "discovery/hidden.html" . .Site.BaseURL .Language.Lang .Path) -}}
+  {{- $translations = partial "discovery/pages.html" $translations -}}
+{{- end -}}
+{{- range $translations -}}
   {{- $pages = merge $pages (dict .Language.Lang .) -}}
 {{- end -}}
 {{- $entries := slice -}}

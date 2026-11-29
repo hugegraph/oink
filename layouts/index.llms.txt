@@ -18,12 +18,14 @@
 
 - [Home page]( {{- $homeMarkdownURL -}} )
 {{ with .Site.GetPage "/AGENTS.md" -}}
+  {{ if not (partialCached "discovery/hidden.html" . .Site.BaseURL .Language.Lang .Path) -}}
   {{ with .Permalink -}}
     {{ $url := . -}}
     {{ if hasSuffix $url "/" -}}
       {{ $url = printf "%sindex.md" $url -}}
     {{ end -}}
     - [AGENTS.md]( {{- $url -}} ) {{- "\n" -}}
+  {{- end -}}
   {{- end -}}
 {{ end -}}
 {{ with .Site.Home.OutputFormats.Get "navjson" -}}

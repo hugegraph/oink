@@ -62,6 +62,8 @@ def main() -> None:
             "native": "build:\n  list: never\n  render: always",
             "conflict": "hidden: true",
             "invalid": 'hidden: "false"',
+            "unrendered": "hidden: true\nbuild:\n  render: never",
+            "unlisted-unrendered": "build:\n  list: never\n  render: never",
         }
         for name, option in hidden.items():
             for lang in ("en", "zh"):
@@ -70,7 +72,7 @@ def main() -> None:
                 write(site / f"content/blog/{name}/index.{lang}.md", f"""---
 title: HIDDEN_TITLE_{name}_{lang}
 date: 2026-01-02
-tags: [shared, hidden-only]
+tags: [shared, hidden-only, translation-scope]
 categories: [shared, hidden-only]
 authors: [shared, hidden-only]
 series: [shared, hidden-only]
@@ -83,12 +85,15 @@ HIDDEN_BODY_{name}_{lang} 世界 🔒
 [Public article](../public/)
 """)
         write(site / "content/blog/sugar/proof.txt", "Hidden resources remain accessible.")
+        for lang in ("en", "zh"):
+            setting = "hidden: true" if lang == "en" else ""
+            write(site / f"content/AGENTS.{lang}.md", f"---\ntitle: HIDDEN_TITLE_agents\n{setting}\n---\nHIDDEN_BODY_agents\n")
         for section in ("blog", "docs", "book"):
             for lang in ("en", "zh"):
                 write(site / f"content/{section}/public.{lang}.md", f"""---
 title: PUBLIC_TITLE_{section}_{lang}
 date: 2026-01-01
-tags: [shared]
+tags: [{"shared, translation-scope" if lang == "en" else "shared"}]
 categories: [shared]
 authors: [shared]
 series: [shared]
@@ -119,6 +124,11 @@ HIDDEN_BODY_{section}_{lang}
                         for format_prefix in ("", "_print/")
                         for section, names in (("blog", hidden), ("docs", ["private"]),
                                                ("book", ["private"])) for name in names]
+        private_urls += [f"{prefix}{format_prefix}agents/" for prefix in ("", "zh/")
+                         for format_prefix in ("", "_print/")]
+        # This term is discoverable in English, but its Chinese translation
+        # has only hidden members. Sitemap alternates must respect that too.
+        private_urls += ["zh/tags/translation-scope/"]
 
         def check_outputs() -> None:
             scanned = 0
@@ -139,10 +149,16 @@ HIDDEN_BODY_{section}_{lang}
             assert scanned > 30, scanned
             for prefix, lang in (("", "en"), ("zh/", "zh")):
                 for name in hidden:
-                    html = (public / f"{prefix}blog/{name}/index.html").read_text()
+                    path = public / f"{prefix}blog/{name}/index.html"
+                    unrendered = name in {"unrendered", "unlisted-unrendered"}
+                    if unrendered and lang == "en":
+                        assert not path.exists(), "respect native render:never"
+                        continue
+                    html = path.read_text()
                     assert f"HIDDEN_BODY_{name}_{lang}" in html
                     assert '<meta name="robots" content="noindex, follow">' in html
-                    assert "data-td-compare" in html, "hidden translations must remain readable"
+                    if not unrendered:
+                        assert "data-td-compare" in html, "hidden translations must remain readable"
                 index = (public / f"{prefix}blog/index.html").read_text()
                 assert f"PUBLIC_TITLE_blog_{lang}" in index
                 for form in ("table", "gallery", "cards", "list"):
