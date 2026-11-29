@@ -1,0 +1,23 @@
+{{- /* Input: page + public authenticated-encryption payload. Never pass the
+       password or unencrypted HTML to this partial. */ -}}
+{{- $page := .page -}}
+{{- $id := printf "td-encrypted-%s" (md5 $page.RelPermalink) -}}
+<div class="td-encrypted" data-td-encrypted>
+  <form class="td-encrypted__form" aria-labelledby="{{ $id }}-title" autocomplete="off">
+    <h2 class="td-encrypted__title" id="{{ $id }}-title"><i class="fa-solid fa-lock" aria-hidden="true"></i> {{ T "ui_encrypted_title" }}</h2>
+    <label for="{{ $id }}-password">{{ T "ui_encrypted_password" }}</label>
+    <div class="td-encrypted__controls">
+      <input id="{{ $id }}-password" class="form-control" type="password" autocomplete="off" spellcheck="false" required disabled data-td-encrypted-password
+        placeholder="{{ $page.Params.message | default (T "ui_encrypted_placeholder") }}" aria-describedby="{{ $id }}-status">
+      <button class="btn btn-primary" type="submit" disabled data-td-encrypted-submit>{{ T "ui_encrypted_unlock" }}</button>
+    </div>
+    <noscript><p>{{ T "ui_encrypted_unavailable" }}</p></noscript>
+  </form>
+  <p class="td-encrypted__status" id="{{ $id }}-status" role="status" aria-live="polite" aria-atomic="true" data-td-encrypted-status></p>
+  <div hidden tabindex="-1" data-td-encrypted-body></div>
+  <script type="application/json" data-td-encrypted-labels>{{ dict
+    "working" (T "ui_encrypted_working") "error" (T "ui_encrypted_error")
+    "wait" (T "ui_encrypted_wait") "unavailable" (T "ui_encrypted_unavailable")
+    "opened" (T "ui_encrypted_opened") | jsonify | safeJS }}</script>
+  <script type="application/json" data-td-encrypted-payload>{{ .payload | jsonify | safeJS }}</script>
+</div>

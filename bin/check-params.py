@@ -746,7 +746,7 @@ def check_diagram_endpoints(hugo: str) -> list[str]:
 
 
 def check_no_errorf() -> list[str]:
-    """Author input warns and falls back without aborting the build."""
+    """Presentation settings fall back; protection must instead fail closed."""
     errors: list[str] = []
     pattern = re.compile(r"\berrorf\s+\"")
     for root in (ROOT / "layouts", ROOT / "assets" / "json"):
@@ -756,6 +756,12 @@ def check_no_errorf() -> list[str]:
             hits = len(pattern.findall(path.read_text(encoding="utf-8", errors="ignore")))
             if hits:
                 relative = path.relative_to(ROOT).as_posix()
+                # A warning/plaintext fallback would defeat explicit body
+                # protection. These security boundaries are exercised by
+                # check-encrypted.py and test_encrypted_policy.py.
+                if (relative.startswith("layouts/_partials/encrypted/")
+                        or relative == "layouts/_shortcodes/include.html"):
+                    continue
                 require(False, f"{relative} calls errorf {hits}x; warn and fall back instead", errors)
     return errors
 

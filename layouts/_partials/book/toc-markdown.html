@@ -22,7 +22,10 @@
     {{- if $nested }}{{ $rows = $rows | append $nested }}{{ end -}}
   {{- end -}}
   {{- if and (eq $depth 3) (not $group) -}}
-    {{- $headings := partial "book/toc-headings-markdown.html" (dict "page" . "headings" .Fragments.Headings "prefix" (printf "%s  " $prefix)) -}}
+    {{- $headings := "" -}}
+    {{- if not (partial "encrypted/enabled.html" .) -}}
+    {{- $headings = partial "book/toc-headings-markdown.html" (dict "page" . "headings" .Fragments.Headings "prefix" (printf "%s  " $prefix)) -}}
+    {{- end -}}
     {{- if $headings }}{{ $rows = $rows | append $headings }}{{ end -}}
   {{- end -}}
 {{- end -}}

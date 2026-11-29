@@ -1,3 +1,6 @@
+{{- if partial "encrypted/enabled.html" . -}}
+  {{- return (dict "resource" "" "href" "" "permalink" "" "media" (partial "_funcs/media-result.html" (dict "resource" "" "href" "" "permalink" ""))) -}}
+{{- end -}}
 {{- $resource := "" -}}
 {{- $path := "" -}}
 {{- $href := "" -}}

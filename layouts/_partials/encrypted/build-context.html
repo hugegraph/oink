@@ -1,0 +1,40 @@
+{{- /* A configured site needs an authenticated helper before any content
+     gate opens. A stale environment variable is not proof of readiness. */ -}}
+{{- $configured := false -}}
+{{- $valid := true -}}
+{{- if isset .Site.Params "encrypted" -}}
+  {{- if ne (printf "%T" .Site.Params.encrypted) "bool" -}}
+    {{- $valid = false -}}
+    {{- errorf "site params.encrypted must be a boolean; no protected output published" -}}
+  {{- else }}{{ $configured = .Site.Params.encrypted }}{{ end -}}
+{{- end -}}
+{{- $anyConfigured := false -}}
+{{- $allConfigured := true -}}
+{{- range hugo.Sites -}}
+  {{- if and (isset .Params "encrypted") (ne (printf "%T" .Params.encrypted) "bool") -}}
+    {{- $anyConfigured = true -}}{{- $allConfigured = false -}}
+  {{- else if eq .Params.encrypted true -}}
+    {{- $anyConfigured = true -}}
+  {{- else }}{{ $allConfigured = false }}{{ end -}}
+{{- end -}}
+{{- if and $anyConfigured (not $allConfigured) -}}
+  {{- $valid = false -}}
+  {{- errorf "encrypted site: params.encrypted must be true for every language" -}}
+{{- end -}}
+{{- $ready := false -}}
+{{- $catalog := dict "paths" (slice) "files" (slice) -}}
+{{- $endpoint := os.Getenv "HUGO_OINK_ENCRYPT_URL" -}}
+{{- $token := os.Getenv "HUGO_OINK_ENCRYPT_TOKEN" -}}
+{{- if and $configured $valid $token (findRE `^http://127\.0\.0\.1:[0-9]+/encrypt$` $endpoint) -}}
+  {{- $result := try (resources.GetRemote $endpoint (dict "method" "POST" "body" `{"paths":true}`
+      "headers" (dict "Content-Type" "application/json" "X-Oink-Token" $token "Cache-Control" "no-store"))) -}}
+  {{- if and (not $result.Err) $result.Value -}}
+    {{- $decoded := try (transform.Unmarshal $result.Value.Content) -}}
+    {{- if and (not $decoded.Err) (reflect.IsMap $decoded.Value) (isset $decoded.Value "paths") (isset $decoded.Value "files") -}}
+      {{- $catalog = dict "paths" ($decoded.Value.paths | default (slice)) "files" ($decoded.Value.files | default (slice)) -}}
+      {{- $ready = true -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if and $configured $valid (not $ready) }}{{ errorf "encrypted site: build with oink-encrypt; ordinary Hugo must not publish protected content" }}{{ end -}}
+{{- return (dict "configured" $configured "ready" $ready "blocked" (or (not $valid) (and $configured (not $ready))) "catalog" $catalog) -}}

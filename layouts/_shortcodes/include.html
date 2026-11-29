@@ -25,29 +25,60 @@
 {{- if $file -}}
 {{- $content := "" -}}
 {{- $found := false -}}
+{{- $blocked := false -}}
 {{- if not (hasPrefix $file "/") -}}
-  {{- with .Page.Resources.Get $file }}{{ $content = .Content }}{{ $found = true }}{{ end -}}
+  {{- with .Page.Resources.Get $file -}}
+    {{- if and (eq .ResourceType "page") (partial "encrypted/enabled.html" .) -}}
+      {{- $blocked = true -}}
+    {{- else }}{{ $content = .Content }}{{ end -}}
+    {{- $found = true -}}
+  {{- end -}}
   {{- if not $found }}{{ with resources.Get $file }}{{ $content = .Content }}{{ $found = true }}{{ end }}{{ end -}}
 {{- end -}}
 {{- if not $found -}}
   {{- /* The content root is derived from the page file, so a site with a
          custom contentDir (e.g. `docs`) resolves correctly too. */ -}}
   {{- $path := "" -}}
+  {{- $reference := "" -}}
   {{- with .Page.File -}}
     {{- /* os.ReadFile / fileExists only accept project-relative paths. */ -}}
     {{- $contentRoot := strings.TrimPrefix (add hugo.WorkingDir "/") (strings.TrimSuffix .Path .Filename) -}}
     {{- if hasPrefix $file "/" -}}
       {{- $path = path.Join $contentRoot (strings.TrimPrefix "/" $file) -}}
+      {{- $reference = $file -}}
     {{- else -}}
       {{- $path = path.Join $contentRoot (path.Dir .Path) $file -}}
+      {{- $reference = path.Join "/" (path.Dir .Path) $file -}}
     {{- end -}}
   {{- end -}}
   {{- if fileExists $path -}}
-    {{- $content = os.ReadFile $path -}}
+    {{- /* GetPage also resolves build.list=never pages. Match the physical
+         source across languages: GetPage alone falls back to its own locale.
+         A whole page omitted from this build (for example a draft) has no
+         resolved policy, so it must not be included as an unchecked raw file. */ -}}
+    {{- $resolved := false -}}
+    {{- $filename := replace (path.Join hugo.WorkingDir $path) "\\" "/" -}}
+    {{- range hugo.Sites -}}
+      {{- with .GetPage $reference -}}
+        {{- if and .File (eq (replace .File.Filename "\\" "/") $filename) -}}
+          {{- $resolved = true -}}
+          {{- if partial "encrypted/enabled.html" . }}{{ $blocked = true }}{{ end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if not $blocked -}}
+      {{- $content = os.ReadFile $path -}}
+      {{- if and (not $resolved) (in (slice ".md" ".markdown" ".mdown" ".html" ".htm" ".adoc" ".rst" ".org") (lower (path.Ext $path))) (findRE `(?s)^\s*(---\s*\n|\+\+\+\s*\n|\{)` $content) -}}
+        {{- $blocked = true -}}
+        {{- $content = "" -}}
+      {{- end -}}
+    {{- end -}}
     {{- $found = true -}}
   {{- end -}}
 {{- end -}}
-{{- if not $found -}}
+{{- if $blocked -}}
+  {{- errorf "include at %s: protected or unpublished page sources cannot be included; link to the page instead" .Position -}}
+{{- else if not $found -}}
   {{- warnf "shortcode %q: file %q was not found (page resources, assets, or content/) at %s; including nothing" .Name $file .Position -}}
 {{- else if $code -}}
   {{- $format := lower (.Page.Store.Get "tdOutputFormat" | default "html") -}}

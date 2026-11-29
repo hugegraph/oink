@@ -1,0 +1,73 @@
+{{- /* Frame front matter only; Hugo's native decoder owns YAML/TOML/JSON.
+     Unbuilt translations have no Page, so their policy cannot come from Params.
+     Never print either the input or the returned dictionary. */ -}}
+{{- $source := "" -}}
+{{- $valid := false -}}
+{{- $response := try (resources.GetRemote (os.Getenv "HUGO_OINK_ENCRYPT_URL")
+    (dict "method" "POST" "body" (dict "source" .filename | jsonify)
+    "headers" (dict "Content-Type" "application/json" "X-Oink-Token" (os.Getenv "HUGO_OINK_ENCRYPT_TOKEN") "Cache-Control" "no-store"))) -}}
+{{- if and (not $response.Err) $response.Value -}}
+  {{- $data := try (transform.Unmarshal $response.Value.Content) -}}
+  {{- if and (not $data.Err) (reflect.IsMap $data.Value) (isset $data.Value "source") (eq (printf "%T" $data.Value.source) "string") -}}
+    {{- $source = $data.Value.source -}}
+    {{- $valid = or (ne $source "") (.empty | default false) -}}
+  {{- end -}}
+{{- end -}}
+{{- $prefixFull := ge (len $source) 16777216 -}}
+{{- $source = strings.TrimSpace (strings.TrimPrefix "\ufeff" $source) -}}
+{{- if and $prefixFull (not $source) }}{{ $valid = false }}{{ end -}}
+{{- $format := "" -}}
+{{- $header := "" -}}
+{{- $framed := false -}}
+{{- if or (hasPrefix $source "---") (hasPrefix $source "+++") -}}
+  {{- $delimiter := substr $source 0 3 -}}
+  {{- $format = cond (eq $delimiter "---") "yaml" "toml" -}}
+  {{- $lines := slice -}}
+  {{- range $i, $line := split $source "\n" -}}
+    {{- if eq $i 0 }}{{ continue }}{{ end -}}
+    {{- if eq (strings.TrimSpace $line) $delimiter }}{{ $framed = true }}{{ break }}{{ end -}}
+    {{- $lines = $lines | append $line -}}
+  {{- end -}}
+  {{- $header = delimit $lines "\n" -}}
+{{- else if hasPrefix $source "{" -}}
+  {{- /* This is the same brace/quote/escape framing as Hugo's page lexer;
+       the complete framed object is still decoded by transform.Unmarshal. */ -}}
+  {{- $format = "json" -}}
+  {{- $depth := 0 -}}{{- $quoted := false -}}{{- $escaped := false -}}{{- $chars := slice -}}
+  {{- range findRE `(?s).{1,512}` $source -}}
+    {{- range findRE `(?s).` . -}}
+      {{- $chars = $chars | append . -}}
+      {{- if $escaped }}{{ $escaped = false -}}
+      {{- else if eq . `\` }}{{ $escaped = true -}}
+      {{- else if eq . `"` }}{{ $quoted = not $quoted -}}
+      {{- else if not $quoted -}}
+        {{- if eq . "{" }}{{ $depth = add $depth 1 }}{{ end -}}
+        {{- if eq . "}" }}{{ $depth = sub $depth 1 }}{{ end -}}
+      {{- end -}}
+      {{- if eq $depth 0 }}{{ $framed = true }}{{ break }}{{ end -}}
+    {{- end -}}
+    {{- if $framed }}{{ break }}{{ end -}}
+  {{- end -}}
+  {{- $header = delimit $chars "" -}}
+{{- end -}}
+{{- $params := dict -}}
+{{- if $format -}}
+  {{- if not $framed }}{{ $valid = false -}}
+  {{- else if strings.TrimSpace $header -}}
+    {{- $decoded := try (transform.Unmarshal (dict "format" $format) $header) -}}
+    {{- if or $decoded.Err (not (reflect.IsMap $decoded.Value)) }}{{ $valid = false -}}
+    {{- else -}}
+      {{- range $key, $value := $decoded.Value }}{{ $params = merge $params (dict (lower $key) $value) }}{{ end -}}
+      {{- with $params.params -}}
+        {{- if reflect.IsMap . -}}
+          {{- range $key, $value := . -}}
+            {{- $key = lower $key -}}
+            {{- if and (in (slice "password" "password_env" "encrypted") $key) (isset $params $key) (ne (jsonify (index $params $key)) (jsonify $value)) }}{{ $valid = false }}{{ end -}}
+            {{- $params = merge $params (dict $key $value) -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- return (dict "valid" $valid "params" $params) -}}

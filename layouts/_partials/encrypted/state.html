@@ -1,0 +1,56 @@
+{{- /* One policy for a page and all its translations. Empty/omitted values
+     inherit the protected peer; conflicting non-empty sources fail closed.
+     Never print this return value: it contains the author's password. */ -}}
+{{- $build := partialCached "encrypted/build-context.html" . .Site.BaseURL .Language.Lang -}}
+{{- if $build.blocked }}{{ return (dict "enabled" true "valid" false "password" "" "environment" "") }}{{ end -}}
+{{- $enabled := false -}}
+{{- $password := "" -}}
+{{- $environment := "" -}}
+{{- $valid := true -}}
+{{- /* Hugo excludes render:never pages and leaf-bundle child pages from
+     AllTranslations. Always inspect the current page as well. */ -}}
+{{- $pages := union (slice .) .AllTranslations -}}
+{{- $page := . -}}
+{{- range hugo.Sites -}}
+  {{- with .GetPage $page.Path -}}
+    {{- if eq .TranslationKey $page.TranslationKey }}{{ $pages = union $pages (slice .) }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- $policies := slice -}}
+{{- range $pages }}{{ $policies = $policies | append (dict "Params" .Params) }}{{ end -}}
+{{- range partial "encrypted/source-peers.html" (dict "page" . "pages" $pages) }}{{ $policies = $policies | append . }}{{ end -}}
+{{- range $policies -}}
+  {{- if isset .Params "password" -}}
+    {{- $value := .Params.password -}}
+    {{- if ne (printf "%T" $value) "string" -}}
+      {{- $enabled = true -}}
+      {{- $valid = false -}}
+    {{- else if ne $value "" -}}
+      {{- $enabled = true -}}
+      {{- if and $password (ne $password $value) }}{{ $valid = false }}{{ else }}{{ $password = $value }}{{ end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if isset .Params "password_env" -}}
+    {{- $value := .Params.password_env -}}
+    {{- $enabled = true -}}
+    {{- if or (ne (printf "%T" $value) "string") (not (findRE `^[A-Z_][A-Z0-9_]*$` (printf "%v" $value))) -}}
+      {{- $valid = false -}}
+    {{- else if and $environment (ne $environment $value) }}{{ $valid = false }}{{ else }}{{ $environment = $value }}{{ end -}}
+  {{- end -}}
+  {{- if isset .Params "encrypted" -}}
+    {{- if ne (printf "%T" .Params.encrypted) "bool" -}}
+      {{- $enabled = true -}}
+      {{- $valid = false -}}
+    {{- else if .Params.encrypted }}{{ $enabled = true }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- if and $enabled $password $environment }}{{ $valid = false }}{{ end -}}
+{{- if $enabled -}}
+  {{- range $policies -}}
+    {{- if eq .Params.encrypted false }}{{ $valid = false }}{{ end -}}
+  {{- end -}}
+  {{- if or (not $valid) (not (or $password $environment)) -}}
+    {{- errorf "encrypted page %s: missing password or conflicting translation configuration" .Path -}}
+  {{- end -}}
+{{- end -}}
+{{- return (dict "enabled" $enabled "valid" $valid "password" $password "environment" $environment) -}}

@@ -1,0 +1,799 @@
+// oink-encrypt builds an OINK site with Go-standard-library body encryption.
+// Build a standalone executable with: go build -trimpath -o oink-encrypt bin/oink-encrypt.go
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"html"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+const iterations = 600000
+const additionalData = "oink-encrypted:v1"
+const maxBody = 16 << 20
+
+type envelope struct {
+	Version    int    `json:"v"`
+	Iterations int    `json:"iterations"`
+	Salt       string `json:"salt"`
+	IV         string `json:"iv"`
+	Ciphertext string `json:"ciphertext"`
+}
+
+type encryptRequest struct {
+	Path        string `json:"path"`
+	BaseURL     string `json:"baseURL"`
+	Password    string `json:"password"`
+	PasswordEnv string `json:"passwordEnv"`
+	Content     string `json:"content"`
+	Validate    bool   `json:"validate"`
+	Preflight   bool   `json:"preflight"`
+	Required    bool   `json:"required"`
+	Paths       bool   `json:"paths"`
+	Source      string `json:"source"`
+}
+
+func seal(content, password string, entropy io.Reader) (envelope, error) {
+	var out envelope
+	salt, iv := make([]byte, 16), make([]byte, 12)
+	if _, err := io.ReadFull(entropy, salt); err != nil {
+		return out, errors.New("secure random salt unavailable")
+	}
+	if _, err := io.ReadFull(entropy, iv); err != nil {
+		return out, errors.New("secure random nonce unavailable")
+	}
+	key, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
+	if err != nil {
+		return out, errors.New("key derivation failed")
+	}
+	defer clear(key)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return out, errors.New("cipher initialization failed")
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return out, errors.New("authenticated encryption unavailable")
+	}
+	sealed := aead.Seal(nil, iv, []byte(content), []byte(additionalData))
+	enc := base64.StdEncoding.EncodeToString
+	return envelope{1, iterations, enc(salt), enc(iv), enc(sealed)}, nil
+}
+
+// Body-only encryption cannot protect separately requested files. Reject media
+// and attachment links, including static/assets and raw HTML, before publishing.
+// Theme styles, fonts and scripts live outside this rendered-body boundary.
+var resourceTag = regexp.MustCompile(`(?i)^<(?:img|image|feimage|use|audio|video|source|track|iframe|object|embed|link|style)\b`)
+var anchorTag = regexp.MustCompile(`(?i)^<a(?:\s|/|>)`)
+var environmentName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+var htmlTag = regexp.MustCompile(`(?is)<[a-z][a-z0-9:-]*(?:[^>"']|"[^"]*"|'[^']*')*>`)
+var tagName = regexp.MustCompile(`(?i)^<[a-z][a-z0-9:-]*`)
+
+// Consume a complete attribute and its quoted value together. Searching for
+// href/style inside arbitrary tag text mistakes data-href or a title for an
+// actual attribute. HTML accepts slash-separated and duplicate attributes;
+// like the browser, keep the first occurrence of a name.
+var htmlAttribute = regexp.MustCompile(`([^\s/="'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?`)
+
+func attributes(tag string) map[string]string {
+	out := map[string]string{}
+	rest := tag[len(tagName.FindString(tag)) : len(tag)-1]
+	for _, m := range htmlAttribute.FindAllStringSubmatch(rest, -1) {
+		name := strings.ToLower(m[1])
+		if _, exists := out[name]; !exists {
+			out[name] = html.UnescapeString(m[2] + m[3] + m[4])
+		}
+	}
+	return out
+}
+
+func checkBody(content string) error {
+	for _, tag := range htmlTag.FindAllString(content, -1) {
+		attrs := attributes(tag)
+		if resourceTag.MatchString(tag) {
+			return errors.New("encrypted body contains media or external resources; remove them before publishing")
+		}
+		for _, name := range []string{"src", "srcset", "poster", "background", "data-src", "data-srcset", "data-poster", "data-td-spec-url"} {
+			if _, exists := attrs[name]; exists {
+				return errors.New("encrypted body contains media or external resources; remove them before publishing")
+			}
+		}
+		css := strings.ToLower(attrs["style"])
+		if strings.Contains(css, `\`) || strings.Contains(css, "/*") || strings.Contains(css, "url") || strings.Contains(css, "image-set") || strings.Contains(css, "@import") {
+			return errors.New("encrypted body contains a CSS resource reference")
+		}
+		if !anchorTag.MatchString(tag) {
+			continue
+		}
+		if _, exists := attrs["download"]; exists {
+			return errors.New("encrypted body contains an unprotected attachment")
+		}
+		href := strings.TrimSpace(attrs["href"])
+		if strings.Contains(href, `\`) {
+			return errors.New("encrypted body contains an ambiguous resource link")
+		}
+		u, err := url.Parse(href)
+		if err != nil {
+			return errors.New("encrypted body contains an invalid resource link")
+		}
+		ext := strings.ToLower(path.Ext(u.Path))
+		if ext != "" && ext != ".html" && ext != ".htm" {
+			return errors.New("encrypted body contains a file link; attachments are not encrypted")
+		}
+	}
+	return nil
+}
+
+type encryptor struct {
+	token   string
+	mu      sync.Mutex
+	count   int
+	failure string
+	checked bool
+	links   []publicationLink
+	paths   []string
+	files   []sourceFile
+	sources map[string]string
+}
+
+type sourceFile struct {
+	Empty    bool   `json:"empty"`
+	Path     string `json:"path"`
+	Filename string `json:"filename"`
+}
+
+type publicationLink struct{ href, page, base string }
+
+// A URL without an extension can still be a downloadable file. Inspect local
+// link targets after Hugo finishes, including sites hosted under a URL prefix.
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if u.Port() != "" {
+			return u.Port()
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		if strings.EqualFold(u.Scheme, "http") {
+			return "80"
+		}
+		return ""
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
+}
+
+func checkPublishedLinks(root string, links []publicationLink) error {
+	for _, link := range links {
+		base, err := url.Parse(link.base)
+		if err != nil || base.Host == "" {
+			return errors.New("invalid site URL for resource validation")
+		}
+		pageURL, err := base.Parse(link.page)
+		if err != nil {
+			return errors.New("invalid page URL for resource validation")
+		}
+		target, err := pageURL.Parse(link.href)
+		if err != nil {
+			return errors.New("invalid attachment URL")
+		}
+		if !sameOrigin(target, base) {
+			continue
+		}
+		prefix := strings.TrimSuffix(base.Path, "/") + "/"
+		clean := path.Clean(target.Path)
+		if !strings.HasPrefix(clean, prefix) {
+			continue
+		}
+		rel := strings.TrimPrefix(clean, prefix)
+		if !filepath.IsLocal(filepath.FromSlash(rel)) {
+			return errors.New("attachment target escapes publication directory")
+		}
+		filename := filepath.Join(root, filepath.FromSlash(rel))
+		info, err := os.Stat(filename)
+		if errors.Is(err, os.ErrNotExist) || (err == nil && info.IsDir()) {
+			continue
+		}
+		if err != nil {
+			return errors.New("cannot validate local attachment target")
+		}
+		file, err := os.Open(filename)
+		if err != nil {
+			return errors.New("cannot inspect local attachment target")
+		}
+		buf := make([]byte, 512)
+		n, readErr := file.Read(buf)
+		_ = file.Close()
+		if readErr != nil && readErr != io.EOF {
+			return errors.New("cannot inspect local attachment target")
+		}
+		if !strings.HasPrefix(http.DetectContentType(buf[:n]), "text/html") {
+			return errors.New("encrypted body links to an unprotected local attachment")
+		}
+	}
+	return nil
+}
+
+func (e *encryptor) reject(w http.ResponseWriter, message string) {
+	e.mu.Lock()
+	if e.failure == "" {
+		e.failure = message
+	}
+	e.mu.Unlock()
+	http.Error(w, message, http.StatusBadRequest)
+}
+
+func (e *encryptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// No CORS, and no GET endpoint: unrelated web pages cannot submit work.
+	if r.URL.Path != "/encrypt" || r.Method != http.MethodPost ||
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Oink-Token")), []byte(e.token)) != 1 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Header.Get("Content-Type") != "application/json" {
+		e.reject(w, "encryption request must be JSON")
+		return
+	}
+	var req encryptRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		e.reject(w, "invalid encryption request (maximum body: 16 MiB)")
+		return
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		e.reject(w, "encryption request must contain one JSON object")
+		return
+	}
+	if req.Paths {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"paths": e.paths, "files": e.files})
+		return
+	}
+	if req.Source != "" {
+		if _, allowed := e.sources[req.Source]; !allowed {
+			e.reject(w, "source metadata is outside the resolved content mounts")
+			return
+		}
+		file, err := os.Open(req.Source)
+		if err != nil {
+			e.reject(w, "cannot read source metadata")
+			return
+		}
+		// Only Hugo's native front matter decoder consumes this bounded prefix.
+		// It is never published or logged; no general filesystem endpoint exists.
+		prefix, err := io.ReadAll(io.LimitReader(file, maxBody))
+		_ = file.Close()
+		if err != nil {
+			e.reject(w, "cannot read source metadata")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"source": string(prefix)})
+		return
+	}
+	if req.Preflight {
+		if !req.Required {
+			e.reject(w, "set params.encrypted: true in every site language before using oink-encrypt")
+			return
+		}
+		e.mu.Lock()
+		e.checked = true
+		e.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"valid":true}`)
+		return
+	}
+	if req.PasswordEnv != "" {
+		if req.Password != "" || !environmentName.MatchString(req.PasswordEnv) {
+			e.reject(w, "use exactly one password source")
+			return
+		}
+		req.Password = os.Getenv(req.PasswordEnv)
+	}
+	if req.Password == "" {
+		e.reject(w, "required encryption password is missing or empty")
+		return
+	}
+	if req.Validate {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"valid":true}`)
+		return
+	}
+	if err := checkBody(req.Content); err != nil {
+		e.reject(w, err.Error())
+		return
+	}
+	result, err := seal(req.Content, req.Password, rand.Reader)
+	if err != nil {
+		e.reject(w, err.Error())
+		return
+	}
+	e.mu.Lock()
+	e.count++
+	for _, tag := range htmlTag.FindAllString(req.Content, -1) {
+		if !anchorTag.MatchString(tag) {
+			continue
+		}
+		href := strings.TrimSpace(attributes(tag)["href"])
+		if href != "" && !strings.HasPrefix(href, "#") {
+			e.links = append(e.links, publicationLink{href, req.Path, req.BaseURL})
+		}
+	}
+	e.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
+
+// Keep diagnostics in bounded memory. Hugo/render hooks can quote source text;
+// raw diagnostics must never be copied into public CI logs or artifact files.
+type privateLog struct {
+	data      []byte
+	truncated bool
+}
+
+func (b *privateLog) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(b.data)+n > maxBody {
+		b.truncated = true
+	}
+	if len(b.data) < maxBody {
+		b.data = append(b.data, p[:min(len(p), maxBody-len(b.data))]...)
+	}
+	return n, nil
+}
+
+func safeFailure(log []byte) string {
+	for _, message := range []string{
+		"missing password or conflicting translation configuration",
+		"remove page resources; body encryption does not protect attachments",
+		"remove authored media; body encryption does not protect attachments",
+		"dynamic diagrams and resource components are not supported",
+		"protected or unpublished page sources cannot be included",
+		"build with oink-encrypt; ordinary Hugo must not publish protected content",
+		"encryption failed; no plaintext fallback",
+	} {
+		if bytes.Contains(log, []byte(message)) {
+			return message
+		}
+	}
+	return "Hugo failed; source-bearing diagnostics were withheld from the public build log"
+}
+
+func validHugoArgs(args []string) error {
+	// Accept ordinary build switches only. Never let a positional Hugo
+	// subcommand mutate sources, or let a flag bypass the private output.
+	values := map[string]bool{"--baseURL": true, "-b": true, "--config": true, "--configDir": true, "--environment": true, "-e": true, "--themesDir": true, "-t": true, "--theme": true, "--clock": true}
+	booleans := map[string]bool{"--minify": true, "--gc": true, "--cleanDestinationDir": true, "--printPathWarnings": true, "--buildDrafts": true, "-D": true, "--buildExpired": true, "-E": true, "--buildFuture": true, "-F": true, "--ignoreCache": true, "--quiet": true}
+	for i := 0; i < len(args); i++ {
+		name, _, assigned := strings.Cut(args[i], "=")
+		if values[name] {
+			if !assigned {
+				i++
+				if i >= len(args) || strings.HasPrefix(args[i], "-") {
+					return errors.New("missing Hugo build flag value")
+				}
+			}
+		} else if !booleans[name] {
+			return errors.New("unsupported Hugo argument; pass source/destination before -- and only ordinary build flags after it")
+		}
+	}
+	return nil
+}
+
+func containsProtection(value any) bool {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, child := range value {
+			switch strings.ToLower(key) {
+			case "password", "password_env", "encrypted":
+				return true
+			}
+			if containsProtection(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range value {
+			if containsProtection(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasSecurityCascade(value any) bool {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, child := range value {
+			if strings.EqualFold(key, "cascade") && containsProtection(child) {
+				return true
+			}
+			if hasSecurityCascade(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range value {
+			if hasSecurityCascade(child) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Decode Hugo's own resolved configuration rather than duplicating its YAML,
+// TOML, merge, environment or cascade implementation. An excluded translation
+// has no resolved Page, so protection cascades cannot safely be inherited from
+// it. Version one requires explicit page settings instead of guessing rules.
+func checkConfiguration(ctx context.Context, hugo string, mountCommand []string) error {
+	command := append([]string{"config", "--format", "json"}, mountCommand[2:]...)
+	languages := []string{""}
+	for i := 0; i < len(languages); i++ {
+		args := append([]string(nil), command...)
+		if languages[i] != "" {
+			args = append(args, "--lang", languages[i])
+		}
+		cmd := exec.CommandContext(ctx, hugo, args...)
+		output, diagnostics := &privateLog{}, &privateLog{}
+		cmd.Stdout, cmd.Stderr = output, diagnostics
+		if err := cmd.Run(); err != nil {
+			return errors.New("cannot resolve Hugo encryption configuration")
+		}
+		var config map[string]any
+		if output.truncated || json.Unmarshal(output.data, &config) != nil {
+			return errors.New("cannot inspect Hugo encryption configuration")
+		}
+		params, _ := config["params"].(map[string]any)
+		if params["encrypted"] != true {
+			return errors.New("set params.encrypted: true before using oink-encrypt")
+		}
+		// Hugo serializes its compiled top-level cascade as {}, hiding the
+		// underlying keys. Presence is therefore not safely distinguishable
+		// from a password cascade. Source-front-matter cascades are inspected
+		// by Hugo templates and may still use ordinary presentation settings.
+		_, opaqueCascade := config["cascade"]
+		if opaqueCascade {
+			return errors.New("configuration-level cascade is unsupported by encrypted builds; move public cascades to section front matter")
+		}
+		if hasSecurityCascade(config) {
+			return errors.New("encryption settings cannot use cascade; set them explicitly on page sources")
+		}
+		if i == 0 {
+			all, _ := config["languages"].(map[string]any)
+			for lang := range all {
+				if lang != config["defaultcontentlanguage"] {
+					languages = append(languages, lang)
+				}
+			}
+			sort.Strings(languages[1:])
+		}
+	}
+	return nil
+}
+
+// Ask Hugo for its resolved mounts, then enumerate names only. Hugo's GetPage
+// owns front matter, language selection and module overlays. Its ordinary page
+// collections omit list:never pages, which may still publish bundle resources.
+func contentPaths(ctx context.Context, hugo, src, private, dest string, args []string, files map[string]string) ([]string, error) {
+	command := []string{"config", "mounts", "--source", src, "--cacheDir", filepath.Join(private, "cache")}
+	values := map[string]bool{"--baseURL": true, "-b": true, "--config": true, "--configDir": true, "--environment": true, "-e": true, "--themesDir": true, "--theme": true, "-t": true, "--clock": true}
+	for i := 0; i < len(args); i++ {
+		name, _, assigned := strings.Cut(args[i], "=")
+		if values[name] {
+			command = append(command, args[i])
+			if !assigned {
+				i++
+				command = append(command, args[i])
+			}
+		}
+	}
+	if err := checkConfiguration(ctx, hugo, command); err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, hugo, command...)
+	output, diagnostics := &privateLog{}, &privateLog{}
+	cmd.Stdout, cmd.Stderr = output, diagnostics
+	if err := cmd.Run(); err != nil {
+		return nil, errors.New("cannot resolve Hugo content mounts")
+	}
+	if output.truncated {
+		return nil, errors.New("Hugo mount metadata exceeds safe inspection limit")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(output.data))
+	names := map[string]bool{}
+	for {
+		var module struct {
+			Dir    string                            `json:"dir"`
+			Mounts []struct{ Source, Target string } `json:"mounts"`
+		}
+		if err := decoder.Decode(&module); err == io.EOF {
+			break
+		} else if err != nil {
+			return nil, errors.New("invalid Hugo content mount metadata")
+		}
+		for _, mount := range module.Mounts {
+			root := mount.Source
+			if !filepath.IsAbs(root) {
+				root = filepath.Join(module.Dir, root)
+			}
+			root = filepath.Clean(root)
+			original := root
+			if resolved, err := filepath.EvalSymlinks(root); err == nil {
+				root = resolved
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, errors.New("cannot resolve Hugo source mount")
+			}
+			for _, pair := range [][2]string{{root, dest}, {dest, root}} {
+				rel, err := filepath.Rel(pair[0], pair[1])
+				if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+					return nil, errors.New("destination overlaps a Hugo source mount")
+				}
+			}
+			if mount.Target != "content" && !strings.HasPrefix(mount.Target, "content/") {
+				continue
+			}
+			if original != root {
+				return nil, errors.New("encrypted builds do not accept content symlinks")
+			}
+			if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err := filepath.WalkDir(root, func(filename string, entry os.DirEntry, err error) error {
+				if err != nil {
+					return errors.New("cannot inspect content mount")
+				}
+				if entry.Type()&os.ModeSymlink != 0 {
+					return errors.New("encrypted builds do not accept content symlinks")
+				}
+				if entry.IsDir() {
+					return nil
+				}
+				rel, err := filepath.Rel(root, filename)
+				if err != nil {
+					return errors.New("invalid mounted content path")
+				}
+				if rel == "." {
+					rel = ""
+				}
+				name := "/" + strings.TrimPrefix(path.Join(mount.Target, filepath.ToSlash(rel)), "content/")
+				names[name] = true
+				if files != nil {
+					files[filename] = name
+				}
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	paths := make([]string, 0, len(names))
+	for name := range names {
+		paths = append(paths, name)
+	}
+	sort.Strings(paths)
+	return paths, nil
+}
+
+func build(ctx context.Context, args []string, stdout io.Writer) error {
+	flags := flag.NewFlagSet("oink-encrypt", flag.ContinueOnError)
+	flags.SetOutput(stdout)
+	source := flags.String("source", ".", "Hugo site directory")
+	destination := flags.String("destination", "public", "publish directory, relative to source")
+	hugo := flags.String("hugo", "hugo", "Hugo executable")
+	flags.Usage = func() {
+		fmt.Fprintln(stdout, "Usage: oink-encrypt [--source DIR] [--destination DIR] [--hugo PATH] -- [Hugo build flags]")
+		flags.PrintDefaults()
+	}
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if err := validHugoArgs(flags.Args()); err != nil {
+		return err
+	}
+	src, err := filepath.Abs(*source)
+	if err != nil {
+		return errors.New("invalid source directory")
+	}
+	src, err = filepath.EvalSymlinks(src)
+	if err != nil {
+		return errors.New("source directory does not exist")
+	}
+	dest := *destination
+	if !filepath.IsAbs(dest) {
+		dest = filepath.Join(src, dest)
+	}
+	dest = filepath.Clean(dest)
+	if rel, err := filepath.Rel(dest, src); err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
+		return errors.New("destination must not contain the source directory")
+	}
+	if info, err := os.Lstat(dest); err == nil {
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("destination must be a directory, not a file or symlink")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return errors.New("cannot inspect destination")
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+		return errors.New("cannot create destination parent")
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dest))
+	if err != nil {
+		return errors.New("cannot resolve destination parent")
+	}
+	dest = filepath.Join(parent, filepath.Base(dest))
+	if rel, err := filepath.Rel(dest, src); err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
+		return errors.New("destination must not contain the source directory")
+	}
+	if rel, err := filepath.Rel(src, dest); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		first := strings.Split(rel, string(os.PathSeparator))[0]
+		for _, input := range []string{"content", "layouts", "assets", "static", "data", "i18n", "archetypes", "config", "themes", ".git"} {
+			if first == input {
+				return errors.New("destination overlaps a Hugo source directory")
+			}
+		}
+	}
+	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 && filepath.Base(dest) != "public" {
+		if _, err := os.Stat(filepath.Join(dest, ".oink-encrypted-output")); err != nil {
+			return errors.New("choose a new or empty destination; refusing to replace an unrelated non-public directory")
+		}
+	}
+	private, err := os.MkdirTemp(filepath.Dir(dest), ".oink-encrypted-")
+	if err != nil {
+		return errors.New("cannot create private build directory")
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(private)
+		}
+	}()
+	staging := filepath.Join(private, "public")
+	files := map[string]string{}
+	paths, err := contentPaths(ctx, *hugo, src, private, dest, flags.Args(), files)
+	if err != nil {
+		return err
+	}
+	tokenBytes := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, tokenBytes); err != nil {
+		return errors.New("secure random token unavailable")
+	}
+	e := &encryptor{token: base64.RawURLEncoding.EncodeToString(tokenBytes), paths: paths, sources: files}
+	for filename, name := range files {
+		info, err := os.Stat(filename)
+		if err != nil {
+			return errors.New("cannot inspect source metadata")
+		}
+		e.files = append(e.files, sourceFile{info.Size() == 0, name, filename})
+	}
+	sort.Slice(e.files, func(i, j int) bool { return e.files[i].Filename < e.files[j].Filename })
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return errors.New("cannot start local encryption service")
+	}
+	server := &http.Server{Handler: e, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, MaxHeaderBytes: 8192}
+	defer server.Close()
+	go func() { _ = server.Serve(listener) }()
+	command := append([]string{"--source", src, "--destination", staging, "--cacheDir", filepath.Join(private, "cache"), "--noBuildLock"}, flags.Args()...)
+	cmd := exec.CommandContext(ctx, *hugo, command...)
+	endpoint := "http://" + listener.Addr().String() + "/encrypt"
+	cmd.Env = append(os.Environ(),
+		"HUGO_OINK_ENCRYPT_URL="+endpoint,
+		"HUGO_SECURITY_HTTP_URLS=^"+regexp.QuoteMeta(endpoint)+"$",
+		"HUGO_OINK_ENCRYPT_TOKEN="+e.token,
+		"HUGO_RESOURCEDIR="+filepath.Join(private, "resources"),
+		"HUGO_CACHEDIR="+filepath.Join(private, "cache"),
+		"HUGO_PANICONWARNING=false")
+	log := &privateLog{}
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Run(); err != nil {
+		e.mu.Lock()
+		failure := e.failure
+		e.mu.Unlock()
+		if failure != "" {
+			return errors.New(failure)
+		}
+		if ctx.Err() != nil {
+			return errors.New("build interrupted; previous published output preserved")
+		}
+		return errors.New(safeFailure(log.data))
+	}
+	e.mu.Lock()
+	count, failure, checked := e.count, e.failure, e.checked
+	links := append([]publicationLink(nil), e.links...)
+	e.mu.Unlock()
+	if failure != "" {
+		return errors.New(failure)
+	}
+	if !checked {
+		return errors.New("OINK encryption preflight did not run; no output published")
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.New("build interrupted before publication")
+	}
+	if info, err := os.Lstat(staging); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("Hugo produced no publish directory")
+	}
+	if err := filepath.WalkDir(staging, func(_ string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return errors.New("cannot inspect publication files")
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return errors.New("publication must not contain symlinks")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := checkPublishedLinks(staging, links); err != nil {
+		return err
+	}
+	// The previous output stays untouched through the entire build. Both
+	// directories are on the same filesystem; restore it if replacement fails.
+	if err := os.WriteFile(filepath.Join(staging, ".oink-encrypted-output"), []byte("oink-encrypt v1\n"), 0644); err != nil {
+		return errors.New("cannot mark completed output")
+	}
+	previous := filepath.Join(private, "previous")
+	if ctx.Err() != nil {
+		return errors.New("build interrupted before publication")
+	}
+	hadPrevious := false
+	if _, err := os.Lstat(dest); err == nil {
+		if err := os.Rename(dest, previous); err != nil {
+			return errors.New("cannot preserve previous publish directory")
+		}
+		hadPrevious = true
+	}
+	if err := os.Rename(staging, dest); err != nil {
+		if hadPrevious {
+			if err := os.Rename(previous, dest); err != nil {
+				cleanup = false
+				return fmt.Errorf("publication and rollback failed; recover the previous output from %s", previous)
+			}
+		}
+		return errors.New("publication failed; previous output restored")
+	}
+	fmt.Fprintf(stdout, "Built site with %d encrypted page(s). Published: %s\n", count, dest)
+	return nil
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := build(ctx, os.Args[1:], os.Stdout); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return
+		}
+		fmt.Fprintln(os.Stderr, "oink-encrypt:", err)
+		os.Exit(1)
+	}
+}

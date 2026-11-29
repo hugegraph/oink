@@ -1,5 +1,8 @@
 {{- /* Render an RSS-safe summary without crossing a manual summary divider. */ -}}
 {{- $page := . -}}
+{{- if partial "encrypted/enabled.html" $page -}}
+  {{- return (partial "encrypted/summary.html" $page | htmlEscape) -}}
+{{- end -}}
 {{- /* The RSS summary and page feed share this Store. Keep it in RSS state
        instead of restoring stale HTML state after the summary returns. */ -}}
 {{- $page.Store.Set "tdOutputFormat" "rss" -}}

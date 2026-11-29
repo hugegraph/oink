@@ -239,6 +239,25 @@ OINK runs production sites ranging from two-page utilities to a 5,000-page eight
 
 OINK began as a fork of [Docsy](https://github.com/google/docsy) and keeps its Apache-2.0 lineage, attribution, and Hugo content model. It is now an independent theme: the reading shells, navigation, search, styling, components, and outputs are its own, and configuration keys and front matter differ. Content from a Docsy site carries over, but it is not a drop-in replacement; follow [Migrating from Docsy](https://oink.pgsty.com/docs/admin/upgrade/#from-docsy) and preview automated rewrites with `python3 bin/migrations/oink06.py report --sites <dir>`.
 
+## Encrypted articles / 加密文章
+
+```yaml
+password: "demo"
+message: "Small-group preview" # Optional / 可选
+```
+
+A non-empty password encrypts the body at build time; readers unlock it locally
+in their browser. Ordinary sites still use `hugo`. Protected sites use the optional
+standalone `oink-encrypt -- --minify --environment production` helper after setting
+`params.encrypted: true` in the site configuration as a build guard. Keep source
+and passwords private; CI can use `password_env: OINK_PREVIEW_PASSWORD` instead.
+
+非空密码启用正文加密，浏览器内输入密码解锁，刷新后重新锁定。普通站点构建方式不变；
+加密站点先在站点配置设置 `params.encrypted: true` 防止误用普通构建，再用独立工具
+一条命令构建。明文源文件/真实密码须保密，附件首版不发布。
+
+[Installation, CI secrets, supported content and security boundaries / 安装、CI Secret、兼容内容与安全边界](bin/README-encrypted.md).
+
 ## Compatibility
 
 | Dependency | Policy |
@@ -246,7 +265,7 @@ OINK began as a fork of [Docsy](https://github.com/google/docsy) and keeps its A
 | Hugo | Any edition, tested on `0.170+`. Only sites pinned to OINK 1.5.1 or older need Hugo Extended |
 | Go | Only for Hugo Module resolution; not needed with an offline archive or Git submodule |
 | Node.js | Not required to build or run an OINK site |
-| Locales | Native OINK interface text for 32 locales, including generic `zh`. Each catalog has 274 keys and follows the schema and placeholders in `i18n/en.yaml`, with language-specific CLDR plural forms |
+| Locales | Native OINK interface text for 32 locales, including generic `zh`. Each catalog has 283 keys and follows the schema and placeholders in `i18n/en.yaml`, with language-specific CLDR plural forms |
 
 ## Releases & license
 

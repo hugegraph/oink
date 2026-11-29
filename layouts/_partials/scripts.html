@@ -1,5 +1,6 @@
 {{/* cSpell:ignore docsearch markmap plantuml katex */ -}}
 {{ $shell := partial "shell/chrome-enabled.html" . -}}
+{{ $encrypted := partial "encrypted/enabled.html" . -}}
 {{ $localSearch := partial "shell/search-enabled.html" . -}}
 {{ $hasGoogleSearch := ne (.Site.Params.gcs_engine_id | default "") "" -}}
 {{ $markmapEnabled := .Site.Params.markmap | default false -}}
@@ -344,7 +345,11 @@
 {{ end -}}
 {{ if $hasImageZoom }}{{ partial "content/image-zoom-dialog.html" . }}{{ end -}}
 {{ range $jsChunks -}}
-  {{ partialCached "script-resource.html" . $.Site.BaseURL .target -}}
+  {{ $delay := and $encrypted (findRE `/chunks/(table-reader|code-block|rich-copy|asset-list|tabs|content-components|image-zoom|mermaid-|filetree|media|authored-a11y|markmap-|plantuml-|drawio|swagger-init)` .target) -}}
+  {{ partialCached "script-resource.html" (merge . (dict "encrypted" (not (not $delay)))) $.Site.BaseURL .target $delay -}}
+{{ end -}}
+{{ if $encrypted -}}
+  {{ partialCached "script-resource.html" (dict "target" "js/chunks/encrypted.js" "members" (slice (resources.Get "js/encrypted.js"))) .Site.BaseURL "js/chunks/encrypted.js" -}}
 {{ end -}}
 
 {{ if partialCached "search/algolia-enabled.html" . .Site.Language.Lang .Site.BaseURL -}}

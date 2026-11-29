@@ -1,0 +1,31 @@
+{{- /* Native Pages omit unlisted and excluded sources. Validate the helper's
+     complete mount catalog before any staged output may be published. */ -}}
+{{- $build := partialCached "encrypted/build-context.html" . .Site.BaseURL .Language.Lang -}}
+{{- $pages := slice -}}
+{{- $required := true -}}
+{{- range hugo.Sites -}}
+  {{- $site := . -}}
+  {{- if not (and (eq (printf "%T" .Params.encrypted) "bool") .Params.encrypted) }}{{ $required = false }}{{ end -}}
+  {{- range .Pages }}{{ $pages = $pages | append . }}{{ end -}}
+  {{- range $build.catalog.paths -}}
+    {{- with $site.GetPage . }}{{ $pages = $pages | append . }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- range ($pages | uniq) -}}
+  {{- $valid := partialCached "encrypted/check.html" . .Site.BaseURL .Language.Lang .Path -}}
+{{- end -}}
+{{- range $build.catalog.files -}}
+  {{- if not (in (slice ".md" ".markdown" ".mdown" ".html" ".htm") (lower (path.Ext .path))) }}{{ continue }}{{ end -}}
+  {{- $source := partialCached "encrypted/source-params.html" . (replace .filename `\` "/") -}}
+  {{- if not $source.valid }}{{ errorf "encrypted site: cannot verify source front matter" }}{{ end -}}
+  {{- if partial "encrypted/has-policy.html" $source.params.cascade -}}
+    {{- errorf "encrypted site: security settings in cascade are unsupported; use explicit page front matter" -}}
+  {{- end -}}
+{{- end -}}
+{{- $endpoint := os.Getenv "HUGO_OINK_ENCRYPT_URL" -}}
+{{- if findRE `^http://127\.0\.0\.1:[0-9]+/encrypt$` $endpoint -}}
+  {{- $result := try (resources.GetRemote $endpoint (dict "method" "POST"
+      "body" (dict "preflight" true "required" $required | jsonify)
+      "headers" (dict "Content-Type" "application/json" "X-Oink-Token" (os.Getenv "HUGO_OINK_ENCRYPT_TOKEN") "Cache-Control" "no-store"))) -}}
+  {{- if or $result.Err (not $result.Value) }}{{ errorf "encryption preflight failed; no output published" }}{{ end -}}
+{{- end -}}

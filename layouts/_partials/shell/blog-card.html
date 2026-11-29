@@ -1,7 +1,9 @@
 {{- $manualLink := partial "content/manual-link.html" . -}}
 {{- $isExternal := not (not (findRE "^https?://" $manualLink)) -}}
-{{- $summary := .Description | default .RawSummary | plainify | htmlUnescape -}}
-{{- if and (not $summary) (not $isExternal) -}}
+{{- $protected := partial "encrypted/enabled.html" . -}}
+{{- $summary := "" -}}
+{{- if $protected }}{{ $summary = partial "encrypted/summary.html" . }}{{ else }}{{ $summary = .Description | default .RawSummary | plainify | htmlUnescape }}{{ end -}}
+{{- if and (not $protected) (not $summary) (not $isExternal) -}}
   {{- $summary = .Plain | htmlUnescape | truncate 160 -}}
 {{- end -}}
 {{- $summary = $summary | truncate 200 -}}

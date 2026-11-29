@@ -28,7 +28,8 @@
   {{ $breakOnWordCount := partial "validate.html" (dict
       "value" ($s.Site.Param "print.section_break_wordcount") "kind" "int"
       "min" 0 "fallback" 50 "key" "params.print.section_break_wordcount") }}
-  {{ $doPageBreak := gt $s.WordCount $breakOnWordCount }}
+  {{ $doPageBreak := false }}
+  {{ if not (partial "encrypted/enabled.html" $s) }}{{ $doPageBreak = gt $s.WordCount $breakOnWordCount }}{{ end }}
 
   {{ range $pages }}
     {{ $sid := printf "%s%d" $psid $subSection }}

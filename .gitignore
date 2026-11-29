@@ -12,3 +12,6 @@ tmp/
 plan/
 bin/vendor/node_modules/
 bin/vendor/out/
+
+# Private staging for the optional encryption builder.
+.oink-encrypted-*/

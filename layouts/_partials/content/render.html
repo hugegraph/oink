@@ -1,4 +1,7 @@
 {{- /* Render once, then register content-derived runtimes. */ -}}
+{{- if partial "encrypted/enabled.html" . -}}
+  {{- return (partialCached "encrypted/render.html" . .Site.BaseURL .Language.Lang .Path) -}}
+{{- end -}}
 {{- $content := .Content -}}
 {{- partial "code/register-rendered-ids.html" (dict "page" . "content" $content) -}}
 {{- partial "content/register-derived.html" (dict "page" . "html" $content "raw" .RawContent) -}}

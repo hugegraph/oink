@@ -8,6 +8,9 @@
     "annotation": {
       "description": "Page provenance / revision block at the end of a page. Front matter `annotation: false` turns it off for one page. Its upstream attribution line is driven by front matter (`upstream_link` plus `upstream_name`, `upstream_copyright`, `upstream_license`, `upstream_notice`); the theme declares no defaults for those because they are the site's own facts."
     },
+    "audio": {
+      "description": "Front matter key read by the theme's templates."
+    },
     "author": {
       "description": "Front matter key read by the theme's templates."
     },
@@ -57,6 +60,9 @@
       "description": "`comments: false` is the boolean shorthand for this map."
     },
     "description": {
+      "description": "Front matter key read by the theme's templates."
+    },
+    "encrypted": {
       "description": "Front matter key read by the theme's templates."
     },
     "expo": {
@@ -113,6 +119,9 @@
     "manual_link_title": {
       "description": "Front matter key read by the theme's templates."
     },
+    "message": {
+      "description": "Front matter key read by the theme's templates."
+    },
     "navbar_autohide": {
       "description": "Auto-hide never applies to the home page unless its own front matter asks."
     },
@@ -135,6 +144,12 @@
       "description": "Front matter key read by the theme's templates."
     },
     "pager": {
+      "description": "Front matter key read by the theme's templates."
+    },
+    "password": {
+      "description": "Front matter key read by the theme's templates."
+    },
+    "password_env": {
       "description": "Front matter key read by the theme's templates."
     },
     "reading_time": {
@@ -218,6 +233,9 @@
     "simple_list": {
       "description": "Front matter key read by the theme's templates."
     },
+    "summary": {
+      "description": "Front matter key read by the theme's templates."
+    },
     "tags": {
       "description": "Front matter key read by the theme's templates."
     },
@@ -257,6 +275,9 @@
         }
       ]
     },
+    "translationkey": {
+      "description": "Front matter key read by the theme's templates."
+    },
     "upstream_link": {
       "description": "Front matter key read by the theme's templates."
     },
@@ -264,6 +285,9 @@
       "description": "Front matter key read by the theme's templates."
     },
     "upstream_source": {
+      "description": "Front matter key read by the theme's templates."
+    },
+    "videos": {
       "description": "Front matter key read by the theme's templates."
     }
   }

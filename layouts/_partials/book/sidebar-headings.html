@@ -1,3 +1,4 @@
+{{- if partial "encrypted/enabled.html" .page }}{{ return "" }}{{ end -}}
 {{- /* The optional h2-h4 branch under the active Book row.
 
      `params.ui.sidebar_headings` is `false` (the default), `true` (which means

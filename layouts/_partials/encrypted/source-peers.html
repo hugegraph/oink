@@ -1,0 +1,33 @@
+{{- /* Draft/future/expired translations have no Page. The authenticated helper
+     supplies exact mounted source names; Hugo still decodes their metadata. */ -}}
+{{- $page := .page -}}
+{{- $policies := slice -}}
+{{- if not $page.File }}{{ return $policies }}{{ end -}}
+{{- $build := partialCached "encrypted/build-context.html" $page $page.Site.BaseURL $page.Language.Lang -}}
+{{- if not $build.ready }}{{ return $policies }}{{ end -}}
+{{- $known := dict -}}
+{{- range .pages }}{{ with .File }}{{ $known = merge $known (dict (replace .Filename `\` "/") true) }}{{ end }}{{ end -}}
+{{- $explicit := $page.Params.translationkey | default "" -}}
+{{- $group := path.Join $page.File.Dir $page.File.TranslationBaseName -}}
+{{- $languages := slice -}}
+{{- range hugo.Sites }}{{ $languages = $languages | append .Language.Lang }}{{ end -}}
+{{- range $build.catalog.files -}}
+  {{- $physical := replace .filename `\` "/" -}}
+  {{- if isset $known $physical }}{{ continue }}{{ end -}}
+  {{- if not (in (slice ".md" ".markdown" ".mdown" ".html" ".htm") (lower (path.Ext .path))) }}{{ continue }}{{ end -}}
+  {{- $stem := strings.TrimSuffix (path.Ext .path) (strings.TrimPrefix "/" .path) -}}
+  {{- $language := strings.TrimPrefix "." (path.Ext $stem) -}}
+  {{- if in $languages $language }}{{ $stem = strings.TrimSuffix (printf ".%s" $language) $stem }}{{ end -}}
+  {{- $samePath := eq $stem $group -}}
+  {{- if and (not $explicit) (not $samePath) }}{{ continue }}{{ end -}}
+  {{- $source := partialCached "encrypted/source-params.html" . $physical -}}
+  {{- $sameKey := and $explicit (eq ($source.params.translationkey | default "") $explicit) -}}
+  {{- if and $samePath (or $source.params.translationkey $explicit) }}{{ $samePath = $sameKey }}{{ end -}}
+  {{- if or $samePath $sameKey -}}
+    {{- if not $source.valid }}{{ errorf "encrypted translation %s: cannot verify source policy" $page.Path }}{{ end -}}
+    {{- $policies = $policies | append (dict "Params" $source.params) -}}
+  {{- else if and $explicit (not $source.valid) -}}
+    {{- errorf "encrypted translation %s: cannot verify translationKey source policy" $page.Path -}}
+  {{- end -}}
+{{- end -}}
+{{- return $policies -}}

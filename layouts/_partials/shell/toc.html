@@ -2,6 +2,6 @@
        docs-shell.js builds the track segments, accent path, and moving dot. */ -}}
 <div class="td-shell-toc__inner" data-proofer-ignore>
   <div class="td-shell-toc__body" id="td-shell-toc-body">
-    {{ .TableOfContents | safeHTML }}
+    {{ if not (partial "encrypted/enabled.html" .) }}{{ .TableOfContents | safeHTML }}{{ end }}
   </div>
 </div>

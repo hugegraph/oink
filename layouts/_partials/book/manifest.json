@@ -10,6 +10,7 @@
 {{- range $sequence }}{{ if or (eq . $root) (ne .Params.no_print true) }}{{ $pages = $pages | append . }}{{ end }}{{ end -}}
 {{- $entries := slice -}}
 {{- range $page := $pages -}}
+  {{- if partial "encrypted/enabled.html" $page }}{{ continue }}{{ end -}}
   {{- /* Render semantic content once so native hooks and shortcodes register
        the same headings, numbered targets, and xrefs the HTML output owns. */ -}}
   {{- $previousFormat := $page.Store.Get "tdOutputFormat" -}}
