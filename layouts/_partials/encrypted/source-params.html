@@ -1,16 +1,21 @@
 {{- /* Frame front matter only; Hugo's native decoder owns YAML/TOML/JSON.
      Unbuilt translations have no Page, so their policy cannot come from Params.
+     Include may supply content it already read through its constrained resolver.
      Never print either the input or the returned dictionary. */ -}}
 {{- $source := "" -}}
 {{- $valid := false -}}
-{{- $response := try (resources.GetRemote (os.Getenv "HUGO_OINK_ENCRYPT_URL")
-    (dict "method" "POST" "body" (dict "source" .filename | jsonify)
-    "headers" (dict "Content-Type" "application/json" "X-Oink-Token" (os.Getenv "HUGO_OINK_ENCRYPT_TOKEN") "Cache-Control" "no-store"))) -}}
-{{- if and (not $response.Err) $response.Value -}}
-  {{- $data := try (transform.Unmarshal $response.Value.Content) -}}
-  {{- if and (not $data.Err) (reflect.IsMap $data.Value) (isset $data.Value "source") (eq (printf "%T" $data.Value.source) "string") -}}
-    {{- $source = $data.Value.source -}}
-    {{- $valid = or (ne $source "") (.empty | default false) -}}
+{{- if isset . "content" -}}
+  {{- if eq (printf "%T" .content) "string" }}{{ $source = .content }}{{ $valid = true }}{{ end -}}
+{{- else -}}
+  {{- $response := try (resources.GetRemote (os.Getenv "HUGO_OINK_ENCRYPT_URL")
+      (dict "method" "POST" "body" (dict "source" .filename | jsonify)
+      "headers" (dict "Content-Type" "application/json" "X-Oink-Token" (os.Getenv "HUGO_OINK_ENCRYPT_TOKEN") "Cache-Control" "no-store"))) -}}
+  {{- if and (not $response.Err) $response.Value -}}
+    {{- $data := try (transform.Unmarshal $response.Value.Content) -}}
+    {{- if and (not $data.Err) (reflect.IsMap $data.Value) (isset $data.Value "source") (eq (printf "%T" $data.Value.source) "string") -}}
+      {{- $source = $data.Value.source -}}
+      {{- $valid = or (ne $source "") (.empty | default false) -}}
+    {{- end -}}
   {{- end -}}
 {{- end -}}
 {{- $prefixFull := ge (len $source) 16777216 -}}

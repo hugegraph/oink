@@ -54,23 +54,39 @@
   {{- if fileExists $path -}}
     {{- /* GetPage also resolves build.list=never pages. Match the physical
          source across languages: GetPage alone falls back to its own locale.
-         A whole page omitted from this build (for example an unpublished page) has no
-         resolved policy, so it must not be included as an unchecked raw file. */ -}}
+         A whole page omitted from this build has no resolved policy; an
+         encrypted site must not include it as an unchecked raw file. */ -}}
     {{- $resolved := false -}}
     {{- $filename := replace (path.Join hugo.WorkingDir $path) "\\" "/" -}}
     {{- range hugo.Sites -}}
       {{- with .GetPage $reference -}}
+        {{- if partial "encrypted/enabled.html" . }}{{ $blocked = true }}{{ end -}}
         {{- if and .File (eq (replace .File.Filename "\\" "/") $filename) -}}
           {{- $resolved = true -}}
-          {{- if partial "encrypted/enabled.html" . }}{{ $blocked = true }}{{ end -}}
         {{- end -}}
       {{- end -}}
     {{- end -}}
     {{- if not $blocked -}}
       {{- $content = os.ReadFile $path -}}
       {{- if and (not $resolved) (findRE `(?s)^\s*(---|\+\+\+|\{|#\+)` $content) -}}
-        {{- $blocked = true -}}
-        {{- $content = "" -}}
+        {{- $build := partialCached "encrypted/build-context.html" .Page .Page.Site.BaseURL .Page.Language.Lang -}}
+        {{- $blocked = or $build.configured $build.blocked -}}
+        {{- if not $blocked -}}
+          {{- /* Ordinary sites may include public snippets. Reuse the source
+               decoder so an explicit protection directive is never copied. */ -}}
+          {{- $source := partial "encrypted/source-params.html" (dict "content" $content) -}}
+          {{- $blocked = not $source.valid -}}
+          {{- $policy := $source.params -}}
+          {{- if isset $policy "password" -}}
+            {{- if or (ne (printf "%T" $policy.password) "string") (ne $policy.password "") }}{{ $blocked = true }}{{ end -}}
+          {{- end -}}
+          {{- if isset $policy "password_env" }}{{ $blocked = true }}{{ end -}}
+          {{- if isset $policy "encrypted" -}}
+            {{- if or (ne (printf "%T" $policy.encrypted) "bool") $policy.encrypted }}{{ $blocked = true }}{{ end -}}
+          {{- end -}}
+          {{- if partial "encrypted/has-policy.html" $policy.cascade }}{{ $blocked = true }}{{ end -}}
+        {{- end -}}
+        {{- if $blocked }}{{ $content = "" }}{{ end -}}
       {{- end -}}
     {{- end -}}
     {{- $found = true -}}

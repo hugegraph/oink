@@ -145,8 +145,11 @@ helper refuses that ambiguity rather than reproducing Hugo's cascade matcher.
 YAML, TOML and JSON front matter are supported; Org-style `#+` front matter is
 rejected rather than treated as an unprotected page. Hugo's resolved content
 types and suffixes also govern the source-policy scan, including custom suffixes.
-The `include` shortcode cannot copy unresolved content files with a front-matter
-header; keep reusable code/JSON snippets in assets or page resources instead.
+In encrypted sites, `include` cannot copy unresolved content files with a
+front-matter header. Ordinary sites may include verified public YAML/TOML/JSON
+sources, including empty passwords and message-only metadata; explicit
+protection or unverifiable headers are still rejected. Keep reusable code/JSON
+snippets in assets or page resources when they are not page sources.
 Mounting one physical
 source file at multiple logical content paths is also rejected; use distinct
 source files when different paths are required.
@@ -204,8 +207,10 @@ oink-encrypt --source . --destination public -- --minify --environment productio
 重写 Hugo 的级联匹配逻辑。
 支持 YAML、TOML、JSON Front Matter；Org 风格的 `#+` 头部会明确报错。
 源码策略扫描使用 Hugo 解析后的内容类型和扩展名，也支持自定义后缀。
-`include` 不允许复制带 Front Matter 且未解析为页面的内容文件；可复用的代码或
-JSON 片段请放在 assets 或页面资源中。
+加密站点的 `include` 不允许复制带 Front Matter 且未解析为页面的内容文件。
+普通站点仍可引用已确认公开的 YAML/TOML/JSON 源文件，包括空密码或仅有 message
+的元数据；显式要求保护或无法验证的头部仍会被拒绝。非页面用途的代码或 JSON
+片段可放在 assets 或页面资源中。
 同一物理源文件不能挂载到多个逻辑内容路径，避免译文保护状态因别名丢失。
 显式 `translationKey` 须为字符串，数字样式的键请加引号。
 停用语言请使用 Hugo 原生 `disableLanguages` 列表；工具仅在元数据检查时纳入这些

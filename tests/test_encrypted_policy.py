@@ -412,6 +412,17 @@ class EncryptedPolicy(unittest.TestCase):
         self.page("blog/target.zh.md")
         self.assertIn("protected or unpublished page sources cannot be included", self.build(False))
 
+    def test_plain_hugo_include_inherits_published_translation_protection(self):
+        config = self.site / "hugo.yaml"
+        config.write_text(config.read_text().replace("params: {encrypted: true}", "params: {encrypted: false}"))
+        self.include_home("/blog/target.en.md")
+        self.page("blog/target.en.md", "draft: true")
+        self.page("blog/target.zh.md", "password: demo")
+        self.assertIn("protected or unpublished page sources cannot be included", self.build(False, helper=False))
+        self.assertEqual(self.metadata_requests, 0)
+        for output in (self.site / "public").rglob("*.html"):
+            self.assertNotIn(MARKER, output.read_text())
+
     def test_include_rejects_all_unpublished_page_formats(self):
         for extension in ("pandoc", "pdc", "ad", "asciidoc"):
             with self.subTest(extension=extension):
@@ -446,6 +457,56 @@ class EncryptedPolicy(unittest.TestCase):
                         self.assertNotIn(MARKER, output.read_text())
                         self.assertNotIn(password, output.read_text())
                 (self.site / ("content/blog/" + filename)).unlink()
+
+    def test_ordinary_site_keeps_unpublished_and_json_content_includes(self):
+        config = self.site / "hugo.yaml"
+        original = config.read_text()
+        for setting in ("", "params: {encrypted: false}"):
+            config.write_text(original.replace("params: {encrypted: true}", setting))
+            for filename, source in (("target.md", "---\ndraft: true\n---\nPUBLIC_UNPUBLISHED_INCLUDE"),
+                                     ("snippet.json", '{"message":"PUBLIC_CONTENT_JSON"}'),
+                                     ("empty.md", '+++\ndraft=true\npassword=""\n+++\nPUBLIC_EMPTY_PASSWORD'),
+                                     ("message.md", '{"draft":true,"message":"prompt"}\nPUBLIC_MESSAGE_ONLY'),
+                                     ("opt-out.md", "---\ndraft: true\nencrypted: false\n---\nPUBLIC_ENCRYPTED_FALSE")):
+                with self.subTest(setting=setting, filename=filename):
+                    self.include_home("/blog/" + filename)
+                    self.write("content/blog/" + filename, source)
+                    self.build(helper=False)
+                    self.assertIn(source, (self.site / "public/index.html").read_text())
+                    self.assertEqual(self.metadata_requests, 0)
+                    (self.site / ("content/blog/" + filename)).unlink()
+
+    def test_plain_hugo_include_rejects_invalid_and_conflicting_policies(self):
+        config = self.site / "hugo.yaml"
+        config.write_text(config.read_text().replace("params: {encrypted: true}", "params: {encrypted: false}"))
+        self.include_home("/blog/target.md")
+        for policy in ({"password": None}, {"password": False}, {"password_env": ""},
+                       {"encrypted": "false"}, {"encrypted": True},
+                       {"password": "one", "params": {"password": "two"}},
+                       {"password": "", "params": {"encrypted": True}},
+                       {"cascade": {"password": "synthetic-cascade-secret-472de"}}):
+            with self.subTest(policy=policy):
+                self.write("content/blog/target.md", json.dumps(dict(policy, draft=True)) + "\n" + MARKER)
+                log = self.build(False, helper=False)
+                self.assertIn("protected or unpublished page sources cannot be included", log)
+                self.assertNotIn("synthetic-cascade-secret-472de", log)
+                self.assertEqual(self.metadata_requests, 0)
+                for output in (self.site / "public").rglob("*.html"):
+                    self.assertNotIn(MARKER, output.read_text())
+                    self.assertNotIn("synthetic-cascade-secret-472de", output.read_text())
+
+    def test_encrypted_or_invalid_site_rejects_unresolved_header_include(self):
+        config = self.site / "hugo.yaml"
+        original = config.read_text()
+        for setting, helper in (("params: {encrypted: true}", True),
+                                ('params: {encrypted: "true"}', False)):
+            with self.subTest(setting=setting):
+                config.write_text(original.replace("params: {encrypted: true}", setting))
+                self.include_home("/blog/snippet.json")
+                self.write("content/blog/snippet.json", json.dumps({"message": MARKER}))
+                self.assertIn("protected or unpublished page sources cannot be included", self.build(False, helper=helper))
+                for output in (self.site / "public").rglob("*.html"):
+                    self.assertNotIn(MARKER, output.read_text())
 
     def test_include_keeps_assets_and_page_resource_json_snippets(self):
         self.write("assets/example.json", '{"message":"PUBLIC_ASSET_JSON"}')
