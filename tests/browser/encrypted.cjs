@@ -43,6 +43,7 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  const browser = await chromium.launch({executablePath, headless:true});
  const context = await browser.newContext({ viewport:{width:1280,height:900} });
  const page = await context.newPage();
+ await page.clock.install({time: new Date('2026-01-01T00:00:00Z')});
  const errors = [];
  const requests = [];
  page.on('pageerror', e => errors.push(e.message));
@@ -65,21 +66,27 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  assert.equal(await body.innerHTML(), '');
  assert.equal(await input.getAttribute('name'), null);
  await shot('encrypted-desktop-light');
- const locked = await root.innerHTML();
+ // Keep the retry deadline independent of screenshots and machine speed.
+ await page.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
  await input.fill(wrong);
  await input.press('Enter');
- await page.waitForFunction(() => document.querySelector('[data-td-encrypted-password]').getAttribute('aria-invalid') === 'true');
+ await page.locator('[data-td-encrypted-password][aria-invalid="true"]').waitFor();
  assert.equal(await input.inputValue(), '');
  assert.equal(await button.isDisabled(),true);
  assert.equal(await body.innerHTML(),'');
  const wrongText = await status.textContent();
  assert.match(wrongText, /2/);
- await shot('encrypted-wrong-password');
  // Attempts during the countdown cannot bypass the disabled button via Enter.
  await input.fill(password);
  await input.press('Enter');
  assert.equal(await body.innerHTML(),'');
- await page.waitForFunction(() => !document.querySelector('[data-td-encrypted-submit]').disabled, null, {timeout:5000});
+ await shot('encrypted-wrong-password');
+ await page.clock.runFor(1999);
+ assert.equal(await button.isDisabled(),true);
+ assert.equal(await body.innerHTML(),'');
+ await page.clock.runFor(1);
+ assert.equal(await button.isDisabled(),false);
+ await page.clock.resume();
  const start = performance.now();
  await input.press('Enter');
  await body.waitFor({state:'visible'});
@@ -106,6 +113,42 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  assert.equal(await body.isVisible(),false);
  assert.equal(await body.innerHTML(),'');
  assert.equal(await input.inputValue(),'');
+ // Two successive unlocks share the deferred scripts, but each new body
+ // must still receive component initialization.
+ const multiple = await context.newPage();
+ multiple.on('pageerror', e => errors.push(e.message));
+ await multiple.addInitScript(() => {
+  document.addEventListener('DOMContentLoaded', () => {
+   const source = document.querySelector('[data-td-encrypted]');
+   const copy = source.cloneNode(true);
+   const ids = new Map();
+   for (const item of copy.querySelectorAll('[id]')) {
+    ids.set(item.id, item.id + '-second');
+    item.id += '-second';
+   }
+   for (const item of copy.querySelectorAll('[for],[aria-labelledby],[aria-describedby]')) {
+    for (const name of ['for', 'aria-labelledby', 'aria-describedby']) {
+     if (item.hasAttribute(name)) item.setAttribute(name, item.getAttribute(name).split(' ').map(value => ids.get(value) || value).join(' '));
+    }
+   }
+   source.after(copy);
+  }, {once:true});
+ });
+ await multiple.goto(url, {waitUntil:'networkidle'});
+ const fragments = multiple.locator('[data-td-encrypted]');
+ assert.equal(await fragments.count(), 2);
+ for (const index of [0, 1]) {
+  const fragment = fragments.nth(index);
+  await fragment.locator('[data-td-encrypted-password]').fill(password);
+  await fragment.locator('[data-td-encrypted-submit]').click();
+  await fragment.locator('[data-td-tabs-ready]').waitFor({timeout:5000});
+  const tab = fragment.getByRole('tab').nth(1);
+  await tab.click();
+  assert.equal(await tab.getAttribute('aria-selected'), 'true');
+  assert.equal(await fragment.getByRole('tabpanel', {includeHidden:true}).nth(1).isVisible(), true);
+  if (index === 0) assert.equal(await fragments.nth(1).locator('[data-td-encrypted-body]').innerHTML(), '');
+ }
+ await multiple.close();
  // CSS size and mode checks use the actual built theme, not a replica.
  const mobile = await browser.newContext({viewport:{width:390,height:844},colorScheme:'dark',isMobile:true,hasTouch:true});
  const mobilePage=await mobile.newPage();
@@ -163,7 +206,7 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  assert.equal(await noJSPage.locator('[data-td-encrypted-submit]').isDisabled(),true);
  assert.ok(await noJSPage.locator('noscript').innerText());
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({browser:await browser.version(),url,checks:['locked','keyboard','wrong-password','2s-backoff','blocked-resubmit','correct-password','deferred-code-copy','tabs','math','refresh','no-url-network-storage-password','mobile-dark-no-overflow','44px-target','independent-bilingual-iframe-passwords','inherited-translation-password','tamper','no-js'],unlock_ms:Math.round(unlockMs),screenshot_dir:screenshotDir||null},null,2));
+ console.log(JSON.stringify({browser:await browser.version(),url,checks:['locked','keyboard','wrong-password','2s-backoff','blocked-resubmit','correct-password','deferred-code-copy','tabs','math','refresh','sequential-forms-tabs','no-url-network-storage-password','mobile-dark-no-overflow','44px-target','independent-bilingual-iframe-passwords','inherited-translation-password','tamper','no-js'],unlock_ms:Math.round(unlockMs),screenshot_dir:screenshotDir||null},null,2));
  await browser.close();
  if(server) await new Promise(resolve=>server.close(resolve));
 })().catch(e=>{console.error(e);process.exit(1)});

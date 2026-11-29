@@ -37,6 +37,7 @@ import (
 const iterations = 600000
 const additionalData = "oink-encrypted:v1"
 const maxBody = 16 << 20
+const publicationMarker = "oink-encrypt v1\n"
 
 type envelope struct {
 	Version    int    `json:"v"`
@@ -47,16 +48,17 @@ type envelope struct {
 }
 
 type encryptRequest struct {
-	Path        string `json:"path"`
-	BaseURL     string `json:"baseURL"`
-	Password    string `json:"password"`
-	PasswordEnv string `json:"passwordEnv"`
-	Content     string `json:"content"`
-	Validate    bool   `json:"validate"`
-	Preflight   bool   `json:"preflight"`
-	Required    bool   `json:"required"`
-	Paths       bool   `json:"paths"`
-	Source      string `json:"source"`
+	Path        string            `json:"path"`
+	BaseURL     string            `json:"baseURL"`
+	Password    string            `json:"password"`
+	PasswordEnv string            `json:"passwordEnv"`
+	Content     string            `json:"content"`
+	Validate    bool              `json:"validate"`
+	Preflight   bool              `json:"preflight"`
+	Required    bool              `json:"required"`
+	Paths       bool              `json:"paths"`
+	Source      string            `json:"source"`
+	Sites       []publicationSite `json:"sites"`
 }
 
 func seal(content, password string, entropy io.Reader) (envelope, error) {
@@ -151,15 +153,18 @@ func checkBody(content string) error {
 }
 
 type encryptor struct {
-	token   string
-	mu      sync.Mutex
-	count   int
-	failure string
-	checked bool
-	links   []publicationLink
-	paths   []string
-	files   []sourceFile
-	sources map[string]string
+	token     string
+	mu        sync.Mutex
+	count     int
+	failure   string
+	checked   bool
+	links     []publicationLink
+	sites     []publicationTarget
+	paths     []string
+	files     []sourceFile
+	sources   map[string]string
+	suffixes  []string
+	languages []string
 }
 
 type sourceFile struct {
@@ -169,6 +174,20 @@ type sourceFile struct {
 }
 
 type publicationLink struct{ href, page, base string }
+
+// Hugo supplies the actual rendered HTML routes, including private-but-linked
+// pages. Static HTML is an attachment too; its MIME type does not make it a page.
+type publicationSite struct {
+	BaseURL    string   `json:"baseURL"`
+	PublishDir string   `json:"publishDir"`
+	Routes     []string `json:"routes"`
+}
+
+type publicationTarget struct {
+	base      *url.URL
+	directory string
+	pages     map[string]bool
+}
 
 // A URL without an extension can still be a downloadable file. Inspect local
 // link targets after Hugo finishes, including sites hosted under a URL prefix.
@@ -188,7 +207,78 @@ func sameOrigin(a, b *url.URL) bool {
 	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) && port(a) == port(b)
 }
 
-func checkPublishedLinks(root string, links []publicationLink) error {
+func publicationRelative(base, target *url.URL) (string, bool, error) {
+	if !sameOrigin(target, base) {
+		return "", false, nil
+	}
+	if strings.ContainsAny(target.Path, "\\\x00") {
+		return "", false, errors.New("attachment target escapes publication directory")
+	}
+	prefix := strings.TrimSuffix(path.Clean(base.Path+"/"), "/")
+	clean := path.Clean("/" + target.Path)
+	if clean != prefix && !strings.HasPrefix(clean, prefix+"/") {
+		return "", false, nil
+	}
+	rel := strings.TrimPrefix(strings.TrimPrefix(clean, prefix), "/")
+	if rel != "" && !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return "", false, errors.New("attachment target escapes publication directory")
+	}
+	return rel, true, nil
+}
+
+func publicationTargets(sites []publicationSite) ([]publicationTarget, error) {
+	if len(sites) == 0 {
+		return nil, errors.New("Hugo publication routes are missing")
+	}
+	var targets []publicationTarget
+	for _, site := range sites {
+		base, err := url.Parse(site.BaseURL)
+		if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") || base.RawQuery != "" || base.Fragment != "" || strings.ContainsAny(base.Path, "\\\x00") {
+			return nil, errors.New("invalid site URL for resource validation")
+		}
+		dir := filepath.FromSlash(site.PublishDir)
+		if dir != "" && (!filepath.IsLocal(dir) || strings.Contains(site.PublishDir, `\`)) {
+			return nil, errors.New("invalid Hugo publication directory")
+		}
+		target := publicationTarget{base, dir, map[string]bool{}}
+		for _, route := range site.Routes {
+			u, err := url.Parse(route)
+			if err != nil || u.Host != "" || u.Scheme != "" || !strings.HasPrefix(u.Path, "/") || u.RawQuery != "" || u.Fragment != "" {
+				return nil, errors.New("invalid Hugo publication route")
+			}
+			rel, local, err := publicationRelative(base, base.ResolveReference(u))
+			if err != nil || !local {
+				return nil, errors.New("Hugo publication route escapes the site URL")
+			}
+			if rel == "" || strings.HasSuffix(u.Path, "/") {
+				rel = path.Join(rel, "index.html")
+			}
+			target.pages[filepath.FromSlash(rel)] = true
+		}
+		// Single-host translations share the publication root and often BaseURL.
+		// Merge their routes; a repeated entry must never overwrite another locale.
+		merged := false
+		for i := range targets {
+			previous := &targets[i]
+			if sameOrigin(base, previous.base) && path.Clean(base.Path+"/") == path.Clean(previous.base.Path+"/") {
+				if dir != previous.directory {
+					return nil, errors.New("ambiguous Hugo publication directories")
+				}
+				for route := range target.pages {
+					previous.pages[route] = true
+				}
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			targets = append(targets, target)
+		}
+	}
+	return targets, nil
+}
+
+func checkPublishedLinks(root string, links []publicationLink, sites []publicationTarget) error {
 	for _, link := range links {
 		base, err := url.Parse(link.base)
 		if err != nil || base.Host == "" {
@@ -202,37 +292,35 @@ func checkPublishedLinks(root string, links []publicationLink) error {
 		if err != nil {
 			return errors.New("invalid attachment URL")
 		}
-		if !sameOrigin(target, base) {
+		var site *publicationTarget
+		var rel string
+		for i := range sites {
+			candidate := &sites[i]
+			localPath, local, err := publicationRelative(candidate.base, target)
+			if err != nil {
+				return err
+			}
+			if local && (site == nil || len(candidate.base.Path) > len(site.base.Path)) {
+				site, rel = candidate, localPath
+			}
+		}
+		if site == nil {
 			continue
 		}
-		prefix := strings.TrimSuffix(base.Path, "/") + "/"
-		clean := path.Clean(target.Path)
-		if !strings.HasPrefix(clean, prefix) {
-			continue
-		}
-		rel := strings.TrimPrefix(clean, prefix)
-		if !filepath.IsLocal(filepath.FromSlash(rel)) {
-			return errors.New("attachment target escapes publication directory")
-		}
-		filename := filepath.Join(root, filepath.FromSlash(rel))
+		filename := filepath.Join(root, site.directory, filepath.FromSlash(rel))
 		info, err := os.Stat(filename)
-		if errors.Is(err, os.ErrNotExist) || (err == nil && info.IsDir()) {
+		if err == nil && info.IsDir() {
+			rel = path.Join(rel, "index.html")
+			filename = filepath.Join(filename, "index.html")
+			info, err = os.Stat(filename)
+		}
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return errors.New("cannot validate local attachment target")
 		}
-		file, err := os.Open(filename)
-		if err != nil {
-			return errors.New("cannot inspect local attachment target")
-		}
-		buf := make([]byte, 512)
-		n, readErr := file.Read(buf)
-		_ = file.Close()
-		if readErr != nil && readErr != io.EOF {
-			return errors.New("cannot inspect local attachment target")
-		}
-		if !strings.HasPrefix(http.DetectContentType(buf[:n]), "text/html") {
+		if !info.Mode().IsRegular() || !site.pages[filepath.FromSlash(rel)] {
 			return errors.New("encrypted body links to an unprotected local attachment")
 		}
 	}
@@ -274,7 +362,7 @@ func (e *encryptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Paths {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"paths": e.paths, "files": e.files})
+		_ = json.NewEncoder(w).Encode(map[string]any{"paths": e.paths, "files": e.files, "contentSuffixes": e.suffixes, "configuredLanguages": e.languages})
 		return
 	}
 	if req.Source != "" {
@@ -304,8 +392,14 @@ func (e *encryptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			e.reject(w, "set params.encrypted: true in every site language before using oink-encrypt")
 			return
 		}
+		sites, err := publicationTargets(req.Sites)
+		if err != nil {
+			e.reject(w, err.Error())
+			return
+		}
 		e.mu.Lock()
 		e.checked = true
+		e.sites = sites
 		e.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"valid":true}`)
@@ -455,43 +549,135 @@ func hasSecurityCascade(value any) bool {
 // TOML, merge, environment or cascade implementation. An excluded translation
 // has no resolved Page, so protection cascades cannot safely be inherited from
 // it. Version one requires explicit page settings instead of guessing rules.
-func checkConfiguration(ctx context.Context, hugo string, mountCommand []string) error {
-	command := append([]string{"config", "--format", "json"}, mountCommand[2:]...)
+func collectContentSuffixes(config map[string]any, suffixes map[string]bool) error {
+	content, ok := config["contenttypes"].(map[string]any)
+	media, mediaOK := config["mediatypes"].(map[string]any)
+	if !ok || !mediaOK || len(content) == 0 {
+		return errors.New("cannot inspect Hugo content media types")
+	}
+	for name := range content {
+		kind, ok := media[name].(map[string]any)
+		if !ok {
+			return errors.New("cannot resolve Hugo content media type")
+		}
+		values, ok := kind["suffixes"].([]any)
+		if !ok || len(values) == 0 {
+			return errors.New("cannot inspect Hugo content suffixes")
+		}
+		for _, value := range values {
+			suffix, ok := value.(string)
+			if !ok || suffix == "" || strings.ContainsAny(suffix, ".\\/\x00") || strings.TrimSpace(suffix) != suffix {
+				return errors.New("invalid Hugo content suffix metadata")
+			}
+			if suffixes != nil {
+				suffixes["."+strings.ToLower(suffix)] = true
+			}
+		}
+	}
+	return nil
+}
+
+func checkConfiguration(ctx context.Context, hugo string, mountCommand []string, suffixes, configuredLanguages map[string]bool) error {
+	// Without printZero, Hugo omits language entries whose settings are all
+	// defaults. The full resolved metadata is needed to recognize their suffixes.
+	command := append([]string{"config", "--format", "json", "--printZero"}, mountCommand[2:]...)
+	read := func(args []string, includeDisabled bool) (map[string]any, error) {
+		cmd := exec.CommandContext(ctx, hugo, args...)
+		if includeDisabled {
+			// Inspect disabled translations without enabling their publication.
+			cmd.Env = append(os.Environ(), "HUGO_DISABLELANGUAGES=")
+		}
+		output, diagnostics := &privateLog{}, &privateLog{}
+		cmd.Stdout, cmd.Stderr = output, diagnostics
+		if err := cmd.Run(); err != nil {
+			return nil, errors.New("cannot resolve Hugo encryption configuration")
+		}
+		var config map[string]any
+		if output.truncated || json.Unmarshal(output.data, &config) != nil {
+			return nil, errors.New("cannot inspect Hugo encryption configuration")
+		}
+		return config, nil
+	}
+	original, err := read(command, false)
+	if err != nil {
+		return err
+	}
+	disabledLanguages := []any{}
+	if value := original["disablelanguages"]; value != nil {
+		var ok bool
+		disabledLanguages, ok = value.([]any)
+		if !ok {
+			return errors.New("cannot inspect Hugo disabled language metadata")
+		}
+	}
+	// A disabled suffix may be valid without a languages.<name> declaration.
+	// Preserve it from the actual build configuration, but never pass an
+	// undeclared name to Hugo's --lang selector.
+	for _, value := range disabledLanguages {
+		language, ok := value.(string)
+		if !ok || language == "" {
+			return errors.New("cannot inspect Hugo disabled language metadata")
+		}
+		if configuredLanguages != nil {
+			configuredLanguages[language] = true
+		}
+	}
 	languages := []string{""}
 	for i := 0; i < len(languages); i++ {
 		args := append([]string(nil), command...)
 		if languages[i] != "" {
 			args = append(args, "--lang", languages[i])
 		}
-		cmd := exec.CommandContext(ctx, hugo, args...)
-		output, diagnostics := &privateLog{}, &privateLog{}
-		cmd.Stdout, cmd.Stderr = output, diagnostics
-		if err := cmd.Run(); err != nil {
-			return errors.New("cannot resolve Hugo encryption configuration")
-		}
-		var config map[string]any
-		if output.truncated || json.Unmarshal(output.data, &config) != nil {
-			return errors.New("cannot inspect Hugo encryption configuration")
+		config := original
+		if i > 0 || len(disabledLanguages) > 0 {
+			config, err = read(args, true)
+			if err != nil {
+				return err
+			}
 		}
 		params, _ := config["params"].(map[string]any)
 		if params["encrypted"] != true {
 			return errors.New("set params.encrypted: true before using oink-encrypt")
 		}
 		// Hugo serializes its compiled top-level cascade as {}, hiding the
-		// underlying keys. Presence is therefore not safely distinguishable
+		// underlying keys. A non-null value is not safely distinguishable
 		// from a password cascade. Source-front-matter cascades are inspected
 		// by Hugo templates and may still use ordinary presentation settings.
-		_, opaqueCascade := config["cascade"]
-		if opaqueCascade {
+		// printZero emits null for the ordinary unconfigured pointer.
+		if config["cascade"] != nil {
 			return errors.New("configuration-level cascade is unsupported by encrypted builds; move public cascades to section front matter")
 		}
 		if hasSecurityCascade(config) {
 			return errors.New("encryption settings cannot use cascade; set them explicitly on page sources")
 		}
+		// Hugo already resolved media type overrides and content type selection.
+		// Use that result, including custom/language-specific suffixes, rather
+		// than maintaining a second list of what Hugo recognizes as a page.
+		if err := collectContentSuffixes(config, suffixes); err != nil {
+			return err
+		}
 		if i == 0 {
-			all, _ := config["languages"].(map[string]any)
-			for lang := range all {
-				if lang != config["defaultcontentlanguage"] {
+			defaultLanguage, ok := config["defaultcontentlanguage"].(string)
+			all, allOK := config["languages"].(map[string]any)
+			if !ok || defaultLanguage == "" || !allOK || len(all) == 0 {
+				return errors.New("cannot inspect Hugo language metadata")
+			}
+			if configuredLanguages != nil {
+				configuredLanguages[defaultLanguage] = true
+			}
+			for lang, value := range all {
+				settings, ok := value.(map[string]any)
+				disabled, typed := settings["disabled"].(bool)
+				if !ok || !typed || lang == "" {
+					return errors.New("cannot inspect Hugo language metadata")
+				}
+				if disabled {
+					return errors.New("encrypted builds require disableLanguages instead of languages.<lang>.disabled")
+				}
+				if configuredLanguages != nil {
+					configuredLanguages[lang] = true
+				}
+				if lang != defaultLanguage {
 					languages = append(languages, lang)
 				}
 			}
@@ -504,7 +690,7 @@ func checkConfiguration(ctx context.Context, hugo string, mountCommand []string)
 // Ask Hugo for its resolved mounts, then enumerate names only. Hugo's GetPage
 // owns front matter, language selection and module overlays. Its ordinary page
 // collections omit list:never pages, which may still publish bundle resources.
-func contentPaths(ctx context.Context, hugo, src, private, dest string, args []string, files map[string]string) ([]string, error) {
+func contentPaths(ctx context.Context, hugo, src, private, dest string, args []string, files map[string]string, suffixes, languages map[string]bool) ([]string, error) {
 	command := []string{"config", "mounts", "--source", src, "--cacheDir", filepath.Join(private, "cache")}
 	values := map[string]bool{"--baseURL": true, "-b": true, "--config": true, "--configDir": true, "--environment": true, "-e": true, "--themesDir": true, "--theme": true, "-t": true, "--clock": true}
 	for i := 0; i < len(args); i++ {
@@ -517,10 +703,11 @@ func contentPaths(ctx context.Context, hugo, src, private, dest string, args []s
 			}
 		}
 	}
-	if err := checkConfiguration(ctx, hugo, command); err != nil {
+	if err := checkConfiguration(ctx, hugo, command, suffixes, languages); err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, hugo, command...)
+	cmd.Env = append(os.Environ(), "HUGO_DISABLELANGUAGES=")
 	output, diagnostics := &privateLog{}, &privateLog{}
 	cmd.Stdout, cmd.Stderr = output, diagnostics
 	if err := cmd.Run(); err != nil {
@@ -531,6 +718,7 @@ func contentPaths(ctx context.Context, hugo, src, private, dest string, args []s
 	}
 	decoder := json.NewDecoder(bytes.NewReader(output.data))
 	names := map[string]bool{}
+	physicalNames := map[string]string{}
 	for {
 		var module struct {
 			Dir    string                            `json:"dir"`
@@ -586,6 +774,10 @@ func contentPaths(ctx context.Context, hugo, src, private, dest string, args []s
 					rel = ""
 				}
 				name := "/" + strings.TrimPrefix(path.Join(mount.Target, filepath.ToSlash(rel)), "content/")
+				if previous, exists := physicalNames[filename]; exists && previous != name {
+					return errors.New("a source file is mounted at multiple content paths; use one logical path per physical source")
+				}
+				physicalNames[filename] = name
 				names[name] = true
 				if files != nil {
 					files[filename] = name
@@ -662,9 +854,19 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 			}
 		}
 	}
-	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 && filepath.Base(dest) != "public" {
-		if _, err := os.Stat(filepath.Join(dest, ".oink-encrypted-output")); err != nil {
-			return errors.New("choose a new or empty destination; refusing to replace an unrelated non-public directory")
+	entries, err := os.ReadDir(dest)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.New("cannot inspect destination contents")
+	}
+	if len(entries) > 0 && dest != filepath.Join(src, "public") {
+		marker := filepath.Join(dest, ".oink-encrypted-output")
+		info, err := os.Lstat(marker)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(publicationMarker)) {
+			return errors.New("choose a new or empty destination; refusing to replace an unmarked directory outside source/public")
+		}
+		data, err := os.ReadFile(marker)
+		if err != nil || string(data) != publicationMarker {
+			return errors.New("destination has an invalid oink-encrypt publication marker")
 		}
 	}
 	private, err := os.MkdirTemp(filepath.Dir(dest), ".oink-encrypted-")
@@ -679,7 +881,9 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 	}()
 	staging := filepath.Join(private, "public")
 	files := map[string]string{}
-	paths, err := contentPaths(ctx, *hugo, src, private, dest, flags.Args(), files)
+	suffixes := map[string]bool{}
+	languages := map[string]bool{}
+	paths, err := contentPaths(ctx, *hugo, src, private, dest, flags.Args(), files, suffixes, languages)
 	if err != nil {
 		return err
 	}
@@ -688,6 +892,14 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 		return errors.New("secure random token unavailable")
 	}
 	e := &encryptor{token: base64.RawURLEncoding.EncodeToString(tokenBytes), paths: paths, sources: files}
+	for suffix := range suffixes {
+		e.suffixes = append(e.suffixes, suffix)
+	}
+	sort.Strings(e.suffixes)
+	for language := range languages {
+		e.languages = append(e.languages, language)
+	}
+	sort.Strings(e.languages)
 	for filename, name := range files {
 		info, err := os.Stat(filename)
 		if err != nil {
@@ -730,6 +942,7 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 	e.mu.Lock()
 	count, failure, checked := e.count, e.failure, e.checked
 	links := append([]publicationLink(nil), e.links...)
+	sites := append([]publicationTarget(nil), e.sites...)
 	e.mu.Unlock()
 	if failure != "" {
 		return errors.New(failure)
@@ -754,12 +967,12 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 	}); err != nil {
 		return err
 	}
-	if err := checkPublishedLinks(staging, links); err != nil {
+	if err := checkPublishedLinks(staging, links, sites); err != nil {
 		return err
 	}
 	// The previous output stays untouched through the entire build. Both
 	// directories are on the same filesystem; restore it if replacement fails.
-	if err := os.WriteFile(filepath.Join(staging, ".oink-encrypted-output"), []byte("oink-encrypt v1\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(staging, ".oink-encrypted-output"), []byte(publicationMarker), 0644); err != nil {
 		return errors.New("cannot mark completed output")
 	}
 	previous := filepath.Join(private, "previous")

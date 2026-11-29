@@ -23,9 +23,10 @@
   {{- $delimiter := substr $source 0 3 -}}
   {{- $format = cond (eq $delimiter "---") "yaml" "toml" -}}
   {{- $lines := slice -}}
-  {{- range $i, $line := split $source "\n" -}}
-    {{- if eq $i 0 }}{{ continue }}{{ end -}}
-    {{- if eq (strings.TrimSpace $line) $delimiter }}{{ $framed = true }}{{ break }}{{ end -}}
+  {{- /* Hugo permits metadata immediately after the opening three bytes.
+       Only a delimiter at column zero on a later line ends the header. */ -}}
+  {{- range $i, $line := split (substr $source 3) "\n" -}}
+    {{- if and $i (hasPrefix $line $delimiter) }}{{ $framed = true }}{{ break }}{{ end -}}
     {{- $lines = $lines | append $line -}}
   {{- end -}}
   {{- $header = delimit $lines "\n" -}}
@@ -49,6 +50,10 @@
     {{- if $framed }}{{ break }}{{ end -}}
   {{- end -}}
   {{- $header = delimit $chars "" -}}
+{{- else if hasPrefix $source "#+" -}}
+  {{- /* Org front matter is recognized by Hugo regardless of the extension.
+       There is no native template decoder for it; never infer public policy. */ -}}
+  {{- $valid = false -}}
 {{- end -}}
 {{- $params := dict -}}
 {{- if $format -}}
@@ -70,4 +75,5 @@
     {{- end -}}
   {{- end -}}
 {{- end -}}
+{{- if and (isset $params "translationkey") (ne (printf "%T" $params.translationkey) "string") }}{{ $valid = false }}{{ end -}}
 {{- return (dict "valid" $valid "params" $params) -}}

@@ -113,6 +113,26 @@ function env(sets, { hash = '', dir = 'ltr' } = {}) {
   return { doc, win, history };
 }
 
+test('later unlocked content joins the existing tabs controller and grouped selection', () => {
+  const first = tabset({ group: 'runtime', values: ['a', 'b'] });
+  const second = tabset({ group: 'runtime', values: ['a', 'b'] });
+  const { doc, win } = env([first, second]);
+  const visible = [first];
+  const listeners = new Map();
+  doc.addEventListener = (name, callback) => listeners.set(name, callback);
+  doc.querySelectorAll = (selector) => selector === '.td-tabs[data-td-tabs]' ? visible : [];
+  const controller = tabs.init(doc, win, { storage: memoryStorage() });
+  assert.ok(first.hasAttribute('data-td-tabs-ready'));
+  assert.equal(second.hasAttribute('data-td-tabs-ready'), false);
+  visible.push(second);
+  listeners.get('td:content-unlocked')?.();
+  assert.ok(second.hasAttribute('data-td-tabs-ready'));
+  assert.equal(controller.sets.length, 2, 'previously enhanced sets must not be registered twice');
+  controller.select(second, 'b', 'click');
+  assert.equal(first.querySelectorAll(':scope > .td-tabs__list > [role="tab"]')[1].getAttribute('aria-selected'), 'true');
+  assert.equal(second.querySelectorAll(':scope > .td-tabs__list > [role="tab"]')[1].getAttribute('aria-selected'), 'true');
+});
+
 test('activation hides other panels and moves the roving tabindex', () => {
   const root = tabset({ values: ['a', 'b', 'c'] });
   assert.equal(tabs.activate(root, 'b'), true);

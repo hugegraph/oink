@@ -22,7 +22,7 @@
   {{- errorf "encrypted site: params.encrypted must be true for every language" -}}
 {{- end -}}
 {{- $ready := false -}}
-{{- $catalog := dict "paths" (slice) "files" (slice) -}}
+{{- $catalog := dict "paths" (slice) "files" (slice) "suffixes" (slice) "languages" (slice) -}}
 {{- $endpoint := os.Getenv "HUGO_OINK_ENCRYPT_URL" -}}
 {{- $token := os.Getenv "HUGO_OINK_ENCRYPT_TOKEN" -}}
 {{- if and $configured $valid $token (findRE `^http://127\.0\.0\.1:[0-9]+/encrypt$` $endpoint) -}}
@@ -30,8 +30,8 @@
       "headers" (dict "Content-Type" "application/json" "X-Oink-Token" $token "Cache-Control" "no-store"))) -}}
   {{- if and (not $result.Err) $result.Value -}}
     {{- $decoded := try (transform.Unmarshal $result.Value.Content) -}}
-    {{- if and (not $decoded.Err) (reflect.IsMap $decoded.Value) (isset $decoded.Value "paths") (isset $decoded.Value "files") -}}
-      {{- $catalog = dict "paths" ($decoded.Value.paths | default (slice)) "files" ($decoded.Value.files | default (slice)) -}}
+    {{- if and (not $decoded.Err) (reflect.IsMap $decoded.Value) (isset $decoded.Value "paths") (isset $decoded.Value "files") (reflect.IsSlice (index $decoded.Value "contentSuffixes")) (reflect.IsSlice (index $decoded.Value "configuredLanguages")) -}}
+      {{- $catalog = dict "paths" ($decoded.Value.paths | default (slice)) "files" ($decoded.Value.files | default (slice)) "suffixes" (index $decoded.Value "contentSuffixes") "languages" (index $decoded.Value "configuredLanguages") -}}
       {{- $ready = true -}}
     {{- end -}}
   {{- end -}}

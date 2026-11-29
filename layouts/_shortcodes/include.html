@@ -68,7 +68,7 @@
     {{- end -}}
     {{- if not $blocked -}}
       {{- $content = os.ReadFile $path -}}
-      {{- if and (not $resolved) (in (slice ".md" ".markdown" ".mdown" ".html" ".htm" ".adoc" ".rst" ".org") (lower (path.Ext $path))) (findRE `(?s)^\s*(---\s*\n|\+\+\+\s*\n|\{)` $content) -}}
+      {{- if and (not $resolved) (findRE `(?s)^\s*(---|\+\+\+|\{|#\+)` $content) -}}
         {{- $blocked = true -}}
         {{- $content = "" -}}
       {{- end -}}

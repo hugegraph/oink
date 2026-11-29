@@ -2,20 +2,43 @@
      complete mount catalog before any staged output may be published. */ -}}
 {{- $build := partialCached "encrypted/build-context.html" . .Site.BaseURL .Language.Lang -}}
 {{- $pages := slice -}}
+{{- $sites := slice -}}
 {{- $required := true -}}
 {{- range hugo.Sites -}}
   {{- $site := . -}}
+  {{- $sitePages := slice -}}
   {{- if not (and (eq (printf "%T" .Params.encrypted) "bool") .Params.encrypted) }}{{ $required = false }}{{ end -}}
-  {{- range .Pages }}{{ $pages = $pages | append . }}{{ end -}}
+  {{- range .Pages }}{{ $sitePages = $sitePages | append . }}{{ end -}}
   {{- range $build.catalog.paths -}}
-    {{- with $site.GetPage . }}{{ $pages = $pages | append . }}{{ end -}}
+    {{- with $site.GetPage . }}{{ $sitePages = $sitePages | append . }}{{ end -}}
   {{- end -}}
+  {{- $routes := slice -}}
+  {{- range ($sitePages | uniq) -}}
+    {{- $pages = $pages | append . -}}
+    {{- if not $build.ready }}{{ continue }}{{ end -}}
+    {{- /* render:link has an OutputFormat but produces no page. A static
+         HTML file at that URL must remain an attachment, not a page route. */ -}}
+    {{- $renders := true -}}
+    {{- with .Params.build -}}
+      {{- if reflect.IsMap . -}}
+        {{- if or (eq .render false) (in (slice "never" "link" "0") (printf "%v" .render)) }}{{ $renders = false }}{{ end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if $renders -}}
+      {{- range .OutputFormats -}}
+        {{- if and (eq .MediaType.Type "text/html") .RelPermalink }}{{ $routes = $routes | append .RelPermalink }}{{ end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $publishDir := "" -}}
+  {{- if hugo.IsMultihost }}{{ $publishDir = .Language.Lang }}{{ end -}}
+  {{- $sites = $sites | append (dict "baseURL" .BaseURL "publishDir" $publishDir "routes" ($routes | uniq)) -}}
 {{- end -}}
 {{- range ($pages | uniq) -}}
   {{- $valid := partialCached "encrypted/check.html" . .Site.BaseURL .Language.Lang .Path -}}
 {{- end -}}
 {{- range $build.catalog.files -}}
-  {{- if not (in (slice ".md" ".markdown" ".mdown" ".html" ".htm") (lower (path.Ext .path))) }}{{ continue }}{{ end -}}
+  {{- if not (partial "encrypted/is-page-source.html" (dict "path" .path "suffixes" $build.catalog.suffixes)) }}{{ continue }}{{ end -}}
   {{- $source := partialCached "encrypted/source-params.html" . (replace .filename `\` "/") -}}
   {{- if not $source.valid }}{{ errorf "encrypted site: cannot verify source front matter" }}{{ end -}}
   {{- if partial "encrypted/has-policy.html" $source.params.cascade -}}
@@ -25,7 +48,7 @@
 {{- $endpoint := os.Getenv "HUGO_OINK_ENCRYPT_URL" -}}
 {{- if findRE `^http://127\.0\.0\.1:[0-9]+/encrypt$` $endpoint -}}
   {{- $result := try (resources.GetRemote $endpoint (dict "method" "POST"
-      "body" (dict "preflight" true "required" $required | jsonify)
+      "body" (dict "preflight" true "required" $required "sites" $sites | jsonify)
       "headers" (dict "Content-Type" "application/json" "X-Oink-Token" (os.Getenv "HUGO_OINK_ENCRYPT_TOKEN") "Cache-Control" "no-store"))) -}}
   {{- if or $result.Err (not $result.Value) }}{{ errorf "encryption preflight failed; no output published" }}{{ end -}}
 {{- end -}}

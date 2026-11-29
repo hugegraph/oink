@@ -30,6 +30,11 @@ class EncryptedPolicy(unittest.TestCase):
             "layouts/_partials/encrypted/build-context.html",
             "layouts/_partials/encrypted/source-params.html",
             "layouts/_partials/encrypted/source-peers.html",
+            "layouts/_partials/encrypted/source-group.html",
+            "layouts/_partials/encrypted/is-page-source.html",
+            "layouts/_partials/encrypted/preflight.html",
+            "layouts/_partials/encrypted/check.html",
+            "layouts/_partials/encrypted/has-policy.html",
             "layouts/_partials/content/shortcode-params.html",
             "layouts/_shortcodes/include.html",
         ):
@@ -39,10 +44,13 @@ class EncryptedPolicy(unittest.TestCase):
         self.write("hugo.yaml", "baseURL: https://example.test/\nparams: {encrypted: true}\nlanguages:\n"
                    "  en: {weight: 1}\n  zh: {weight: 2}\n"
                    "outputs: {home: [HTML], section: [HTML], taxonomy: [HTML], term: [HTML]}\n")
-        self.write("layouts/page.html", "{{/* Only policy is rendered in this focused fixture. */}}")
+        self.write("layouts/page.html", '{{ if partial "encrypted/enabled.html" . }}LOCKED{{ else }}{{ .Content }}{{ end }}')
         self.state_home()
         self.content_roots = [self.site / "content"]
+        self.content_suffixes = [".md", ".markdown", ".mdown", ".html", ".htm", ".adoc", ".asciidoc", ".ad", ".rst", ".org", ".pandoc", ".pdc"]
+        self.configured_languages = ["en", "zh"]
         self.metadata_requests = 0
+        self.preflight_requests = []
         case = self
 
         class Metadata(BaseHTTPRequestHandler):
@@ -59,7 +67,11 @@ class EncryptedPolicy(unittest.TestCase):
                     for root in case.content_roots for f in sorted(root.rglob("*")) if f.is_file()
                 ]
                 if request.get("paths"):
-                    result = {"paths": [f["path"] for f in files], "files": files}
+                    result = {"paths": [f["path"] for f in files], "files": files,
+                              "contentSuffixes": case.content_suffixes, "configuredLanguages": case.configured_languages}
+                elif request.get("preflight"):
+                    case.preflight_requests.append(request)
+                    result = {"ok": True}
                 elif request.get("source") in {f["filename"] for f in files}:
                     result = {"source": Path(request["source"]).read_text(encoding="utf-8")}
                 else:
@@ -176,6 +188,115 @@ class EncryptedPolicy(unittest.TestCase):
                 self.build()
                 self.assertEqual((self.site / "public/zh/index.html").read_text(), "true")
 
+    def test_unbuilt_translation_uses_native_frontmatter_boundaries(self):
+        self.page("blog/a.zh.md")
+        for frontmatter in (
+            '---password: demo\ndraft: true\n---\n',
+            '+++password="demo"\ndraft=true\n+++\n',
+            '---\ndescription: |\n  public\n  ---\npassword: demo\ndraft: true\n---\n',
+            '---\r\ndescription: |\r\n  public\r\n  ---\r\npassword: demo\r\ndraft: true\r\n---\r\n',
+            '---\npassword: demo\ndraft: true\n---remaining body\n',
+        ):
+            with self.subTest(frontmatter=frontmatter):
+                self.write("content/blog/a.md", frontmatter + MARKER)
+                self.build()
+                self.assertEqual((self.site / "public/zh/index.html").read_text(), "true")
+                self.assertNotIn(MARKER, (self.site / "public/zh/blog/a/index.html").read_text())
+
+    def test_org_frontmatter_in_markdown_fails_closed(self):
+        self.page("blog/a.zh.md")
+        self.write("content/blog/a.md", "#+PASSWORD: demo\n#+DRAFT: true\n" + MARKER)
+        self.assertIn("cannot verify source policy", self.build(False))
+        for output in (self.site / "public").rglob("*.html"):
+            self.assertNotIn(MARKER, output.read_text())
+
+    def test_unbuilt_translation_all_hugo_page_extensions(self):
+        self.page("blog/a.zh.md")
+        with (self.site / "hugo.yaml").open("a") as config:
+            config.write("security: {allowContent: ['.*']}\n")
+        for extension in ("md", "markdown", "mdown", "html", "htm", "adoc", "asciidoc", "ad", "rst", "org", "pandoc", "pdc"):
+            with self.subTest(extension=extension):
+                source = self.site / ("content/blog/a." + extension)
+                self.page("blog/a." + extension, "password: demo\ndraft: true")
+                self.build()
+                self.assertEqual((self.site / "public/zh/index.html").read_text(), "true")
+                self.assertNotIn(MARKER, (self.site / "public/zh/blog/a/index.html").read_text())
+                source.unlink()
+
+    def custom_content_suffix(self):
+        with (self.site / "hugo.yaml").open("a") as config:
+            config.write("mediaTypes: {text/markdown: {suffixes: [md, markdown, mdown, privmd]}}\n")
+        self.content_suffixes.append(".privmd")
+
+    def test_unbuilt_custom_content_suffix_still_protects_peer(self):
+        self.custom_content_suffix()
+        self.page("blog/a.privmd", "password: demo\ndraft: true")
+        self.page("blog/a.zh.md")
+        self.build()
+        self.assertEqual((self.site / "public/zh/index.html").read_text(), "true")
+        self.assertNotIn(MARKER, (self.site / "public/zh/blog/a/index.html").read_text())
+
+    def test_unbuilt_native_source_identifiers_still_protect_peer(self):
+        for original, translation, reference in (
+            ("blog/private.EN.md", "blog/private.zh.md", "/blog/private"),
+            ("blog/private._language_en_.md", "blog/private.zh.md", "/blog/private"),
+            ("blog/My Post.en.md", "blog/my-post.zh.md", "/blog/my-post"),
+            ("My Folder/Private.en.md", "my-folder/private.zh.md", "/my-folder/private"),
+            ("blog/private.en.extra.md", "blog/private.zh.md", "/blog/private"),
+            ("blog/private._version_v1.2_.en.md", "blog/private.zh.md", "/blog/private"),
+            ("blog/private.en.md", "blog/private/index.zh.md", "/blog/private"),
+        ):
+            with self.subTest(original=original):
+                self.page(original, "password: demo\ndraft: true")
+                self.page(translation)
+                self.state_home(reference)
+                self.build()
+                self.assertEqual((self.site / "public/zh/index.html").read_text(), "true")
+                self.assertNotIn(MARKER, (self.site / ("public/zh" + reference + "/index.html")).read_text())
+                (self.site / ("content/" + original)).unlink()
+                (self.site / ("content/" + translation)).unlink()
+
+    def test_disabled_language_source_still_protects_active_peer(self):
+        with (self.site / "hugo.yaml").open("a") as config:
+            config.write("defaultContentLanguage: zh\ndisableLanguages: [en]\n")
+        self.page("blog/a.en.md", "password: demo")
+        self.page("blog/a.zh.md")
+        self.build()
+        self.assertEqual((self.site / "public/index.html").read_text(), "true")
+        self.assertNotIn(MARKER, (self.site / "public/blog/a/index.html").read_text())
+
+    def test_source_group_matches_native_page_paths(self):
+        names = ["p0.unknown.parts.en.md", "p1.en.unknown.md", "p2.en.zh.md",
+                 "p3.en._custom_.zh.md", "p4._version_v1.2_.en.md", "p5._custom.en.part_.md",
+                 "p6._language_en_.md", "p7.EN.md", "P8 My Page.en.md", "p9..en.md",
+                 "p10.baseof.en.md", "p11._language_en_.unknown.md", "_custom.en.part_.md"]
+        for name in names:
+            self.page("oracle/" + name, body="PUBLIC")
+        self.write("layouts/home.html", '{{ $values := slice }}{{ range site.RegularPages }}'
+                   '{{ $group := partial "encrypted/source-group.html" (dict "path" .File.Path "languages" (slice "en" "zh")) }}'
+                   '{{ $values = $values | append (dict "file" .File.Path "native" .Path "group" $group) }}'
+                   '{{ end }}{{ $values | jsonify | safeHTML }}')
+        self.build()
+        rows = json.loads((self.site / "public/index.html").read_text()) + json.loads((self.site / "public/zh/index.html").read_text())
+        self.assertEqual(len(rows), len(names))
+        for row in rows:
+            with self.subTest(file=row["file"]):
+                self.assertEqual(row["group"], row["native"])
+
+    def test_non_string_translation_key_never_loses_source_policy(self):
+        self.page("blog/a.md", "password: demo\ndraft: true\ntranslationKey: 0")
+        self.page("translated/a.zh.md", 'translationKey: "0"')
+        self.state_home("/translated/a")
+        self.assertIn("cannot verify translationKey source policy", self.build(False))
+        for output in (self.site / "public").rglob("*.html"):
+            self.assertNotIn(MARKER, output.read_text())
+
+    def test_preflight_checks_custom_content_suffix_metadata(self):
+        self.custom_content_suffix()
+        self.page("blog/a.privmd", "draft: true\ncascade: {password: demo}")
+        self.write("layouts/home.html", '{{ partialCached "encrypted/preflight.html" . "preflight" }}HOME')
+        self.assertIn("security settings in cascade", self.build(False))
+
     def test_unbuilt_explicit_translation_key_in_another_directory(self):
         self.page("translated/a.zh.md", "translationKey: shared")
         self.state_home("/translated/a")
@@ -213,12 +334,41 @@ class EncryptedPolicy(unittest.TestCase):
             if output.is_file():
                 self.assertNotIn(MARKER, output.read_text())
 
+    def test_preflight_records_real_page_routes_and_multihost_roots(self):
+        for name, policy in (("ordinary", ""), ("unlisted", "build: {list: never, render: always}"),
+                             ("never", "build: {render: never}"), ("link", "build: {render: link}"),
+                             ("headless/index", "headless: true"), ("excluded", "draft: true")):
+            for language in ("", ".zh"):
+                self.page(name + language + ".md", policy, body="PUBLIC")
+        self.write("layouts/home.html", '{{ partialCached "encrypted/preflight.html" . "preflight" }}HOME')
+        self.write("layouts/page.print.html", "PRINT")
+        for multihost in (False, True):
+            with self.subTest(multihost=multihost):
+                config = ("baseURL: https://example.test/base/\nparams: {encrypted: true}\nlanguages:\n"
+                          "  en: {weight: 1" + (", baseURL: 'https://example.test/base/'" if multihost else "") + "}\n"
+                          "  zh: {weight: 2" + (", baseURL: 'https://zh.example.test/site/'" if multihost else "") + "}\n"
+                          "outputs: {home: [HTML], page: [HTML, Print], section: [HTML], taxonomy: [HTML], term: [HTML]}\n"
+                          "outputFormats: {Print: {mediaType: text/html, baseName: index, path: _print, isHTML: false}}\n")
+                self.write("hugo.yaml", config)
+                self.build()
+                request = self.preflight_requests[-1]
+                self.assertTrue(request["required"])
+                self.assertEqual(len(request["sites"]), 2)
+                for site in request["sites"]:
+                    self.assertEqual(site["publishDir"], ("zh" if "zh.example" in site["baseURL"] else "en") if multihost else "")
+                    self.assertTrue(any(route.endswith("/ordinary/") for route in site["routes"]))
+                    self.assertTrue(any(route.endswith("/unlisted/") for route in site["routes"]))
+                    self.assertTrue(any("/_print/" in route and route.endswith("/ordinary/") for route in site["routes"]))
+                    self.assertFalse(any(re.search(r"/(?:never|link|headless|excluded)/", route) for route in site["routes"]))
+                    self.assertTrue(all(route.startswith("/site/" if "zh.example" in site["baseURL"] else "/base/") for route in site["routes"]))
+
     def test_ordinary_site_keeps_native_build_without_source_probe(self):
         config = self.site / "hugo.yaml"
         config.write_text(config.read_text().replace("params: {encrypted: true}", "params: {encrypted: false}"))
         self.page("blog/a.md")
         self.build(helper=False)
         self.assertEqual((self.site / "public/index.html").read_text(), "false")
+        self.assertIn(MARKER, (self.site / "public/blog/a/index.html").read_text())
         self.assertEqual(self.metadata_requests, 0)
 
     def test_global_guard_language_conflict_never_opens_a_translation(self):
@@ -261,6 +411,52 @@ class EncryptedPolicy(unittest.TestCase):
         self.page("blog/target.md", "password: demo")
         self.page("blog/target.zh.md")
         self.assertIn("protected or unpublished page sources cannot be included", self.build(False))
+
+    def test_include_rejects_all_unpublished_page_formats(self):
+        for extension in ("pandoc", "pdc", "ad", "asciidoc"):
+            with self.subTest(extension=extension):
+                self.include_home("/blog/target." + extension)
+                self.page("blog/target." + extension, "password: demo\ndraft: true")
+                self.assertIn("protected or unpublished page sources cannot be included", self.build(False))
+                (self.site / ("content/blog/target." + extension)).unlink()
+
+    def test_include_rejects_native_frontmatter_opening_forms(self):
+        self.include_home("/blog/target.md")
+        for frontmatter in ('---password: demo\ndraft: true\n---\n',
+                            '+++password="demo"\ndraft=true\n+++\n',
+                            '#+PASSWORD: demo\n#+DRAFT: true\n'):
+            with self.subTest(frontmatter=frontmatter):
+                self.write("content/blog/target.md", frontmatter + MARKER)
+                self.assertIn("protected or unpublished page sources cannot be included", self.build(False))
+
+    def test_plain_hugo_include_rejects_unresolved_custom_source(self):
+        self.custom_content_suffix()
+        config = self.site / "hugo.yaml"
+        config.write_text(config.read_text().replace("params: {encrypted: true}", "params: {encrypted: false}"))
+        password = "synthetic-include-password-89d4"
+        for filename, bom in (("target.privmd", ""), ("target.privmd", "\ufeff"), ("target.md", "\ufeff")):
+            with self.subTest(filename=filename, bom=bool(bom)):
+                self.include_home("/blog/" + filename)
+                self.write("content/blog/" + filename, bom + "---\npassword: " + password + "\ndraft: true\n---\n" + MARKER)
+                log = self.build(False, helper=False)
+                self.assertIn("protected or unpublished page sources cannot be included", log)
+                self.assertNotIn(password, log)
+                for output in (self.site / "public").rglob("*"):
+                    if output.is_file():
+                        self.assertNotIn(MARKER, output.read_text())
+                        self.assertNotIn(password, output.read_text())
+                (self.site / ("content/blog/" + filename)).unlink()
+
+    def test_include_keeps_assets_and_page_resource_json_snippets(self):
+        self.write("assets/example.json", '{"message":"PUBLIC_ASSET_JSON"}')
+        self.include_home("example.json")
+        self.build()
+        self.assertIn("PUBLIC_ASSET_JSON", (self.site / "public/index.html").read_text())
+        (self.site / "content/blog/public.md").unlink()
+        self.page("blog/public/index.md", body='{{< include file="example.json" >}}')
+        self.write("content/blog/public/example.json", '{"message":"PUBLIC_RESOURCE_JSON"}')
+        self.build()
+        self.assertIn("PUBLIC_RESOURCE_JSON", (self.site / "public/index.html").read_text())
 
     def test_include_rejects_protected_leaf_bundle_child(self):
         self.include_home("target.md")

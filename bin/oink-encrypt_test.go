@@ -20,6 +20,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -231,21 +232,25 @@ func TestValidationOnlyAndPreflight(t *testing.T) {
 	e := &encryptor{token: "token"}
 	e.paths = []string{"/blog/entry.md"}
 	e.files = []sourceFile{{Path: "/blog/entry.md", Filename: "/private-source/blog/entry.md"}}
+	e.suffixes = []string{".md", ".privmd"}
+	e.languages = []string{"en", "zh"}
 	paths := serviceRequest(e, "POST", "/encrypt", "token", "application/json", `{"paths":true}`)
 	if paths.Code != http.StatusOK || !strings.Contains(paths.Body.String(), "/blog/entry.md") || e.count != 0 || e.checked {
 		t.Fatal("source-name lookup changed validation/encryption state")
 	}
 	var sources struct {
-		Paths []string     `json:"paths"`
-		Files []sourceFile `json:"files"`
+		Paths     []string     `json:"paths"`
+		Files     []sourceFile `json:"files"`
+		Suffixes  []string     `json:"contentSuffixes"`
+		Languages []string     `json:"configuredLanguages"`
 	}
-	if err := json.Unmarshal(paths.Body.Bytes(), &sources); err != nil || !reflect.DeepEqual(sources.Paths, e.paths) || !reflect.DeepEqual(sources.Files, e.files) {
+	if err := json.Unmarshal(paths.Body.Bytes(), &sources); err != nil || !reflect.DeepEqual(sources.Paths, e.paths) || !reflect.DeepEqual(sources.Files, e.files) || !reflect.DeepEqual(sources.Suffixes, e.suffixes) || !reflect.DeepEqual(sources.Languages, e.languages) {
 		t.Fatal("native header lookup did not receive exact metadata-only source names", err)
 	}
 	if strings.Contains(paths.Body.String(), testPassword) || strings.Contains(paths.Body.String(), testPlaintext) {
 		t.Fatal("source metadata exposed protected values")
 	}
-	for _, req := range []encryptRequest{{Preflight: true, Required: true}, {Validate: true, PasswordEnv: "OINK_TEST_PASSWORD"}} {
+	for _, req := range []encryptRequest{{Preflight: true, Required: true, Sites: []publicationSite{{BaseURL: "https://example.test/", Routes: []string{"/"}}}}, {Validate: true, PasswordEnv: "OINK_TEST_PASSWORD"}} {
 		body, _ := json.Marshal(req)
 		w := serviceRequest(e, "POST", "/encrypt", "token", "application/json", string(body))
 		if w.Code != http.StatusOK || w.Body.String() != `{"valid":true}` || e.count != 0 || e.failure != "" {
@@ -258,7 +263,7 @@ func TestValidationOnlyAndPreflight(t *testing.T) {
 	if !e.checked {
 		t.Fatal("full-site preflight not recorded")
 	}
-	for _, body := range []string{`{"preflight":true}`, `{"preflight":true,"required":false}`} {
+	for _, body := range []string{`{"preflight":true}`, `{"preflight":true,"required":false}`, `{"preflight":true,"required":true}`, `{"preflight":true,"required":true,"sites":[{"baseURL":"https://example.test/","publishDir":"../outside"}]}`} {
 		unarmed := &encryptor{token: "token"}
 		response := serviceRequest(unarmed, "POST", "/encrypt", "token", "application/json", body)
 		if response.Code != http.StatusBadRequest || unarmed.checked || unarmed.failure == "" || unarmed.count != 0 {
@@ -333,25 +338,92 @@ func TestPublishedLocalLinks(t *testing.T) {
 	}
 	write("download", "private extensionless attachment")
 	write("post/download", "private extensionless attachment")
+	write("index.html", "<!doctype html><html><body>Public home</body></html>")
+	write("post/index.html", "<!doctype html><html><body>Public page</body></html>")
 	write("guide/index.html", "<!doctype html><html><body>Public page</body></html>")
 	write("flat", "<!doctype html><html><body>Extensionless HTML page</body></html>")
+	write("report.html", "<!doctype html><html><body>Private HTML attachment</body></html>")
+	write("report/index.html", "<!doctype html><html><body>Private directory-index attachment</body></html>")
 	base := "https://example.test/project/"
 	page := "/project/post/"
-	for _, href := range []string{"../download", "download?token=x#part", "/project/download", "https://example.test/project/download", "https://EXAMPLE.TEST/project/download", "https://example.test:443/project/download", "%64ownload", "../../project/download"} {
-		if err := checkPublishedLinks(root, []publicationLink{{href, page, base}}); err == nil {
-			t.Errorf("extensionless attachment accepted: %s", href)
+	sites, err := publicationTargets([]publicationSite{
+		{BaseURL: base, Routes: []string{"/project/", "/project/post/", "/project/guide/"}},
+		// The second locale shares BaseURL and must extend, not replace, routes.
+		{BaseURL: base, Routes: []string{"/project/flat"}},
+		{BaseURL: "https://root.test/", Routes: []string{"/"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, href := range []string{"../download", "download?token=x#part", "/project/download", "https://example.test/project/download", "https://EXAMPLE.TEST/project/download", "https://example.test:443/project/download", "%64ownload", "../../project/download", "../report.html", "../report/index.html", "../report/", "../report"} {
+		if err := checkPublishedLinks(root, []publicationLink{{href, page, base}}, sites); err == nil {
+			t.Errorf("static attachment accepted: %s", href)
 		}
 	}
-	for _, href := range []string{"../guide/", "../guide/index.html", "../flat", "#local", "?mode=read", "../missing", "https://other.test/download", "mailto:person@example.test", "/outside-project/download"} {
-		if err := checkPublishedLinks(root, []publicationLink{{href, page, base}}); err != nil {
+	for _, href := range []string{"../guide/", "../guide/index.html", "../flat", "#local", "?mode=read", "../missing", "https://other.test/download", "mailto:person@example.test", "/outside-project/download", "/project/", "/project", "https://root.test/"} {
+		if err := checkPublishedLinks(root, []publicationLink{{href, page, base}}, sites); err != nil {
 			t.Errorf("normal/nonpublished link rejected: %s: %v", href, err)
 		}
 	}
+	if err := checkPublishedLinks(root, []publicationLink{{"/", "/post/", "https://root.test/"}}, sites); err != nil {
+		t.Fatal("root homepage link rejected", err)
+	}
 	if runtime.GOOS == "windows" {
 		for _, href := range []string{`..%5C..%5C..%5Coutside`, `/project/C:/private`, `/project/CON`} {
-			if err := checkPublishedLinks(root, []publicationLink{{href, page, base}}); err == nil {
+			if err := checkPublishedLinks(root, []publicationLink{{href, page, base}}, sites); err == nil {
 				t.Errorf("unsafe Windows path accepted: %s", href)
 			}
+		}
+	}
+}
+
+func TestPublishedMultihostLinks(t *testing.T) {
+	root := t.TempDir()
+	for _, file := range []string{"en/index.html", "fr/index.html", "fr/guide/index.html", "fr/download", "fr/report.html", "fr/report/index.html"} {
+		filename := filepath.Join(root, filepath.FromSlash(file))
+		if err := os.MkdirAll(filepath.Dir(filename), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filename, []byte("<!doctype html><html>Content, public only when a Hugo page route</html>"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sites, err := publicationTargets([]publicationSite{
+		{BaseURL: "https://en.test/base/", PublishDir: "en", Routes: []string{"/base/"}},
+		{BaseURL: "https://fr.test/site/", PublishDir: "fr", Routes: []string{"/site/", "/site/guide/"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, href := range []string{"/site/download", "/site/report.html", "/site/report/"} {
+		for _, link := range []publicationLink{{href, "/site/post/", "https://fr.test/site/"}, {"https://fr.test" + href, "/base/post/", "https://en.test/base/"}} {
+			if err := checkPublishedLinks(root, []publicationLink{link}, sites); err == nil {
+				t.Error("multihost attachment accepted", link.href)
+			}
+		}
+	}
+	for _, link := range []publicationLink{{"/site/", "/site/post/", "https://fr.test/site/"}, {"/site/guide/", "/site/post/", "https://fr.test/site/"}, {"https://fr.test/site/guide/index.html", "/base/post/", "https://en.test/base/"}, {"/base/", "/base/post/", "https://en.test/base/"}} {
+		if err := checkPublishedLinks(root, []publicationLink{link}, sites); err != nil {
+			t.Error("multihost page rejected", link.href, err)
+		}
+	}
+}
+
+func TestPublicationRoutesRejectUnsafeMetadata(t *testing.T) {
+	for _, sites := range [][]publicationSite{
+		nil,
+		{{BaseURL: "relative"}},
+		{{BaseURL: "https://example.test/", PublishDir: "../outside"}},
+		{{BaseURL: "https://example.test/", PublishDir: "/absolute"}},
+		{{BaseURL: "https://example.test/", PublishDir: `..\outside`}},
+		{{BaseURL: "https://example.test/sub/", Routes: []string{"/outside/"}}},
+		{{BaseURL: "https://example.test/", Routes: []string{"https://other.test/"}}},
+		{{BaseURL: "https://example.test/", Routes: []string{`/foo%5Cbar`}}},
+		{{BaseURL: "https://example.test/", Routes: []string{"/foo%00bar"}}},
+		{{BaseURL: "https://example.test/", PublishDir: "en"}, {BaseURL: "https://example.test/", PublishDir: "fr"}},
+	} {
+		if _, err := publicationTargets(sites); err == nil {
+			t.Errorf("unsafe publication metadata accepted: %#v", sites)
 		}
 	}
 }
@@ -406,6 +478,9 @@ func fakeHugo(mode string) int {
 		return ""
 	}
 	if len(os.Args) > 2 && os.Args[1] == "config" && os.Args[2] == "mounts" {
+		if os.Getenv("HUGO_DISABLELANGUAGES") != "" {
+			return 21
+		}
 		if mode == "mounts-large" {
 			fmt.Print("{}", strings.Repeat(" ", maxBody))
 			return 0
@@ -422,6 +497,9 @@ func fakeHugo(mode string) int {
 		return 0
 	}
 	if len(os.Args) > 1 && os.Args[1] == "config" {
+		if !slices.Contains(os.Args, "--printZero") {
+			return 22
+		}
 		switch mode {
 		case "config-fail":
 			fmt.Fprintln(os.Stderr, testPlaintext, testPassword)
@@ -436,8 +514,32 @@ func fakeHugo(mode string) int {
 			if argValue("--lang") == "zh" {
 				fmt.Print(`{"params":{"encrypted":false}}`)
 			} else {
-				fmt.Print(`{"params":{"encrypted":true},"defaultcontentlanguage":"en","languages":{"en":{},"zh":{}}}`)
+				fakeConfiguration(map[string]any{"defaultcontentlanguage": "en", "languages": map[string]any{"en": map[string]any{}, "zh": map[string]any{}}})
 			}
+		case "config-content-language":
+			extra := "privmd"
+			if argValue("--lang") == "fr" {
+				extra = "frmd"
+			}
+			fakeConfiguration(map[string]any{
+				"defaultcontentlanguage": "en", "languages": map[string]any{"en": map[string]any{}, "fr": map[string]any{}},
+				"mediatypes": map[string]any{"text/markdown": map[string]any{"suffixes": []string{"md", extra}}, "text/html": map[string]any{"suffixes": []string{"html", "htm"}}},
+			})
+		case "config-content-invalid":
+			fakeConfiguration(map[string]any{"mediatypes": nil})
+		case "config-language-direct-disabled":
+			fakeConfiguration(map[string]any{"languages": map[string]any{"en": map[string]any{}, "fr": map[string]any{"disabled": true}}})
+		case "config-language-zeroes":
+			fakeConfiguration(map[string]any{"defaultcontentlanguage": "zh", "languages": map[string]any{"en": map[string]any{}, "zh": map[string]any{}}})
+		case "config-language-undeclared-disabled":
+			if argValue("--lang") == "en" {
+				return 24 // An undeclared disabled suffix is not a selectable site.
+			}
+			fakeConfiguration(map[string]any{"defaultcontentlanguage": "zh", "languages": map[string]any{"zh": map[string]any{}}})
+		case "config-language-invalid":
+			fakeConfiguration(map[string]any{"languages": nil})
+		case "config-disabled-language-invalid":
+			fakeConfiguration(map[string]any{"disablelanguages": []any{false}})
 		case "config-cascade-top":
 			json.NewEncoder(os.Stdout).Encode(map[string]any{"params": map[string]any{"encrypted": true}, "cascade": []any{map[string]any{"password": testPassword}}})
 		case "config-cascade-params":
@@ -448,9 +550,9 @@ func fakeHugo(mode string) int {
 		case "config-cascade-presentation":
 			fmt.Print(`{"params":{"encrypted":true},"cascade":{"title":"Public presentation setting"}}`)
 		case "config-cascade-null":
-			fmt.Print(`{"params":{"encrypted":true},"cascade":null}`)
+			fakeConfiguration(map[string]any{"cascade": nil})
 		default:
-			fmt.Print(`{"params":{"encrypted":true}}`)
+			fakeConfiguration(nil)
 		}
 		return 0
 	}
@@ -458,13 +560,16 @@ func fakeHugo(mode string) int {
 	if dest == "" {
 		return 11
 	}
+	if want := os.Getenv("OINK_TEST_EXPECT_DISABLED"); want != "" && os.Getenv("HUGO_DISABLELANGUAGES") != want {
+		return 23
+	}
 	endpoint := os.Getenv("HUGO_OINK_ENCRYPT_URL")
 	allow, err := regexp.Compile(os.Getenv("HUGO_SECURITY_HTTP_URLS"))
 	if err != nil || !allow.MatchString(endpoint) || allow.MatchString("https://example.test/") || allow.MatchString(endpoint+"/other") {
 		return 18
 	}
 	if mode != "no-preflight" {
-		if _, err := fakePost(encryptRequest{Preflight: true, Required: mode != "no-required"}); err != nil {
+		if _, err := fakePost(encryptRequest{Preflight: true, Required: mode != "no-required", Sites: []publicationSite{{BaseURL: "https://example.test/", Routes: []string{"/"}}}}); err != nil {
 			return 19
 		}
 	}
@@ -506,6 +611,34 @@ func fakeHugo(mode string) int {
 		return 16
 	}
 	return 0 // Deliberately ignores HTTP errors: wrapper must still fail closed.
+}
+
+func fakeConfiguration(overrides map[string]any) {
+	config := map[string]any{
+		"params":                 map[string]any{"encrypted": true},
+		"defaultcontentlanguage": "en",
+		"languages":              map[string]any{"en": map[string]any{}},
+		"cascade":                nil,
+		"disablelanguages":       []string{},
+		"contenttypes":           map[string]any{"text/markdown": map[string]any{}, "text/html": map[string]any{}},
+		"mediatypes":             map[string]any{"text/markdown": map[string]any{"suffixes": []string{"md", "markdown", "mdown"}}, "text/html": map[string]any{"suffixes": []string{"html", "htm"}}},
+	}
+	if disabled := os.Getenv("HUGO_DISABLELANGUAGES"); disabled != "" {
+		config["disablelanguages"] = []string{disabled}
+	}
+	for name, value := range overrides {
+		config[name] = value
+	}
+	if languages, ok := config["languages"].(map[string]any); ok {
+		for _, value := range languages {
+			if settings, ok := value.(map[string]any); ok {
+				if _, exists := settings["disabled"]; !exists {
+					settings["disabled"] = false // Hugo --printZero retains zero-valued language entries.
+				}
+			}
+		}
+	}
+	_ = json.NewEncoder(os.Stdout).Encode(config)
 }
 
 func fakePost(req encryptRequest) ([]byte, error) {
@@ -552,7 +685,7 @@ func assertPrevious(t *testing.T, src, dest string) {
 }
 
 func TestBuildFailureAndSecretFailurePreservePublication(t *testing.T) {
-	for _, mode := range []string{"fail", "missing", "no-preflight", "no-required", "attachment", "mounts-fail", "mounts-large", "config-fail", "config-large", "config-unarmed", "config-string-flag", "config-language-unarmed", "config-cascade-top", "config-cascade-params", "config-cascade-opaque", "config-cascade-presentation", "config-cascade-null"} {
+	for _, mode := range []string{"fail", "missing", "no-preflight", "no-required", "attachment", "mounts-fail", "mounts-large", "config-fail", "config-large", "config-unarmed", "config-string-flag", "config-language-unarmed", "config-language-direct-disabled", "config-language-invalid", "config-disabled-language-invalid", "config-content-invalid", "config-cascade-top", "config-cascade-params", "config-cascade-opaque", "config-cascade-presentation"} {
 		t.Run(mode, func(t *testing.T) {
 			src, dest, args := buildFixture(t)
 			t.Setenv("OINK_ENCRYPT_TEST_HELPER", mode)
@@ -606,7 +739,7 @@ func TestContentMountEnumeration(t *testing.T) {
 	valid := module([]map[string]string{{"source": "private-notes", "target": "content/blog"}})
 	t.Setenv("OINK_TEST_MOUNTS", valid+"\n"+valid)
 	files := map[string]string{}
-	paths, err := contentPaths(context.Background(), exe, src, private, dest, nil, files)
+	paths, err := contentPaths(context.Background(), exe, src, private, dest, nil, files, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,13 +749,23 @@ func TestContentMountEnumeration(t *testing.T) {
 	if len(files) != 2 || files[filepath.Join(root, "entry.md")] != "/blog/entry.md" || files[filepath.Join(root, "entry.zh.md")] != "/blog/entry.zh.md" {
 		t.Fatalf("source-name metadata differs: %v", files)
 	}
+	// A physical filename cannot silently overwrite the policy of another
+	// logical mount, including when the caller does not request the file map.
+	aliased := module([]map[string]string{{"source": "private-notes", "target": "content/other"}})
+	for _, catalog := range []map[string]string{nil, {}} {
+		t.Setenv("OINK_TEST_MOUNTS", valid+"\n"+aliased)
+		if _, err := contentPaths(context.Background(), exe, src, private, dest, nil, catalog, nil, nil); err == nil {
+			t.Error("one physical source was accepted under two logical content paths")
+		}
+	}
+	t.Setenv("OINK_TEST_MOUNTS", valid)
 	for _, target := range []string{root, filepath.Join(root, "nested")} {
-		if _, err := contentPaths(context.Background(), exe, src, private, target, nil, nil); err == nil {
+		if _, err := contentPaths(context.Background(), exe, src, private, target, nil, nil, nil, nil); err == nil {
 			t.Fatal("custom source mount destination accepted")
 		}
 	}
 	t.Setenv("OINK_TEST_MOUNTS", module([]map[string]string{{"source": "private-notes/entry.md", "target": "content/single.md"}}))
-	paths, err = contentPaths(context.Background(), exe, src, private, dest, nil, nil)
+	paths, err = contentPaths(context.Background(), exe, src, private, dest, nil, nil, nil, nil)
 	if err != nil || !reflect.DeepEqual(paths, []string{"/single.md"}) {
 		t.Fatalf("single-file mount: %q %v", paths, err)
 	}
@@ -632,7 +775,7 @@ func TestContentMountEnumeration(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("OINK_TEST_MOUNTS", module([]map[string]string{{"source": "aliased-static", "target": "static"}}))
-		if _, err := contentPaths(context.Background(), exe, src, private, root, nil, nil); err == nil {
+		if _, err := contentPaths(context.Background(), exe, src, private, root, nil, nil, nil, nil); err == nil {
 			t.Fatal("destination overlaps symlinked custom static mount")
 		}
 		parentAlias := filepath.Join(t.TempDir(), "source-alias")
@@ -640,12 +783,107 @@ func TestContentMountEnumeration(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("OINK_TEST_MOUNTS", module([]map[string]string{{"source": filepath.Join(parentAlias, "private-notes"), "target": "static"}}))
-		if _, err := contentPaths(context.Background(), exe, src, private, root, nil, nil); err == nil {
+		if _, err := contentPaths(context.Background(), exe, src, private, root, nil, nil, nil, nil); err == nil {
 			t.Fatal("destination overlaps a source mount through an ancestor symlink")
 		}
 		t.Setenv("OINK_TEST_MOUNTS", module([]map[string]string{{"source": "aliased-static", "target": "content"}}))
-		if _, err := contentPaths(context.Background(), exe, src, private, dest, nil, nil); err == nil {
+		if _, err := contentPaths(context.Background(), exe, src, private, dest, nil, nil, nil, nil); err == nil {
 			t.Fatal("content symlink accepted")
+		}
+	}
+}
+
+func TestResolvedContentSuffixes(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		mode string
+		want map[string]bool
+	}{
+		{"success", map[string]bool{".md": true, ".markdown": true, ".mdown": true, ".html": true, ".htm": true}},
+		{"config-content-language", map[string]bool{".md": true, ".privmd": true, ".frmd": true, ".html": true, ".htm": true}},
+	} {
+		t.Setenv("OINK_ENCRYPT_TEST_HELPER", test.mode)
+		got := map[string]bool{}
+		if err := checkConfiguration(context.Background(), exe, []string{"config", "mounts"}, got, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, test.want) {
+			t.Errorf("resolved suffixes for %s: %v", test.mode, got)
+		}
+	}
+}
+
+func TestConfiguredLanguagesIncludeZeroValuedEntries(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HUGO_DISABLELANGUAGES", "en")
+	for _, test := range []struct {
+		mode string
+		want map[string]bool
+	}{
+		{"config-language-zeroes", map[string]bool{"en": true, "zh": true}},
+		{"config-language-undeclared-disabled", map[string]bool{"en": true, "zh": true}},
+		// --printZero emits null for an unconfigured cascade, not compiled {}.
+		{"config-cascade-null", map[string]bool{"en": true}},
+	} {
+		t.Setenv("OINK_ENCRYPT_TEST_HELPER", test.mode)
+		got := map[string]bool{}
+		if err := checkConfiguration(context.Background(), exe, []string{"config", "mounts"}, nil, got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, test.want) {
+			t.Errorf("configured languages for %s: %v", test.mode, got)
+		}
+	}
+	if os.Getenv("HUGO_DISABLELANGUAGES") != "en" {
+		t.Fatal("metadata lookup changed the caller's publication configuration")
+	}
+}
+
+func TestDisabledLanguageInspectionDoesNotEnablePublication(t *testing.T) {
+	_, _, args := buildFixture(t)
+	t.Setenv("HUGO_DISABLELANGUAGES", "en")
+	t.Setenv("OINK_TEST_EXPECT_DISABLED", "en")
+	t.Setenv("OINK_ENCRYPT_TEST_HELPER", "config-language-zeroes")
+	// The fake native metadata commands require the override to be empty;
+	// its build command requires the original value. These are distinct phases.
+	if err := build(context.Background(), args, io.Discard); err != nil {
+		t.Fatal("metadata inspection changed actual publication languages", err)
+	}
+}
+
+func TestContentSuffixMetadata(t *testing.T) {
+	decode := func(raw string) map[string]any {
+		var config map[string]any
+		if err := json.Unmarshal([]byte(raw), &config); err != nil {
+			t.Fatal(err)
+		}
+		return config
+	}
+	got := map[string]bool{}
+	custom := decode(`{"contenttypes":{"text/x-private-markdown":{}},"mediatypes":{"text/x-private-markdown":{"suffixes":["PRIVMD"]},"text/markdown":{"suffixes":["ignored"]}}}`)
+	if err := collectContentSuffixes(custom, got); err != nil || !reflect.DeepEqual(got, map[string]bool{".privmd": true}) {
+		t.Fatal("custom content MIME was not resolved from Hugo's content type selection", got, err)
+	}
+	for _, raw := range []string{
+		`{}`,
+		`{"contenttypes":{},"mediatypes":{}}`,
+		`{"contenttypes":{"text/markdown":{}},"mediatypes":{}}`,
+		`{"contenttypes":{"text/markdown":{}},"mediatypes":{"text/markdown":{}}}`,
+		`{"contenttypes":{"text/markdown":{}},"mediatypes":{"text/markdown":{"suffixes":"md"}}}`,
+		`{"contenttypes":{"text/markdown":{}},"mediatypes":{"text/markdown":{"suffixes":[]}}}`,
+		`{"contenttypes":{"text/markdown":{}},"mediatypes":{"text/markdown":{"suffixes":[42]}}}`,
+		`{"contenttypes":{"text/markdown":{}},"mediatypes":{"text/markdown":{"suffixes":[""]}}}`,
+		`{"contenttypes":{"text/markdown":{}},"mediatypes":{"text/markdown":{"suffixes":["../md"]}}}`,
+		`{"contenttypes":{"text/markdown":{}},"mediatypes":{"text/markdown":{"suffixes":[".md"]}}}`,
+	} {
+		if err := collectContentSuffixes(decode(raw), map[string]bool{}); err == nil {
+			t.Error("invalid native suffix metadata accepted", raw)
 		}
 	}
 }
@@ -738,19 +976,65 @@ func TestDestinationRejectsSourceAndSymlinks(t *testing.T) {
 func TestUnrelatedDestinationIsPreserved(t *testing.T) {
 	_, _, args := buildFixture(t)
 	t.Setenv("OINK_ENCRYPT_TEST_HELPER", "success")
-	dest := filepath.Join(t.TempDir(), "unrelated")
+	for _, name := range []string{"unrelated", "public"} {
+		for _, marker := range []string{"missing", "invalid", "directory", "symlink"} {
+			t.Run(name+"/"+marker, func(t *testing.T) {
+				dest := filepath.Join(t.TempDir(), name)
+				if err := os.Mkdir(dest, 0755); err != nil {
+					t.Fatal(err)
+				}
+				file := filepath.Join(dest, "keep.txt")
+				if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				mark := filepath.Join(dest, ".oink-encrypted-output")
+				switch marker {
+				case "invalid":
+					if err := os.WriteFile(mark, []byte("unrelated marker"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				case "directory":
+					if err := os.Mkdir(mark, 0755); err != nil {
+						t.Fatal(err)
+					}
+				case "symlink":
+					if runtime.GOOS == "windows" {
+						t.Skip("symlink privileges vary on Windows")
+					}
+					target := filepath.Join(t.TempDir(), "marker")
+					if err := os.WriteFile(target, []byte("oink-encrypt v1\n"), 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(target, mark); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := build(context.Background(), append(args, "--destination", dest), io.Discard); err == nil {
+					t.Error("unrelated destination replaced")
+				}
+				if got, err := os.ReadFile(file); err != nil || string(got) != "keep" {
+					t.Error("unrelated file changed", err)
+				}
+			})
+		}
+	}
+}
+
+func TestMarkedDestinationCanBeRebuilt(t *testing.T) {
+	_, _, args := buildFixture(t)
+	t.Setenv("OINK_ENCRYPT_TEST_HELPER", "success")
+	dest := filepath.Join(t.TempDir(), "release")
 	if err := os.Mkdir(dest, 0755); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(dest, "keep.txt")
-	if err := os.WriteFile(file, []byte("keep"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dest, ".oink-encrypted-output"), []byte("oink-encrypt v1\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := build(context.Background(), append(args, "--destination", dest), io.Discard); err == nil {
-		t.Fatal("unrelated destination replaced")
+	if err := build(context.Background(), append(args, "--destination", dest), io.Discard); err != nil {
+		t.Fatal("valid helper publication could not be replaced", err)
 	}
-	if got, err := os.ReadFile(file); err != nil || string(got) != "keep" {
-		t.Fatal("unrelated file changed", err)
+	if _, err := os.Stat(filepath.Join(dest, "index.html")); err != nil {
+		t.Fatal("new output missing", err)
 	}
 }
 

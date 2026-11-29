@@ -303,9 +303,13 @@
     doc = doc || global.document;
     win = win || global;
     var controller = createController(doc, win, options);
-    groupAdjacentBlocks(doc);
-    Array.prototype.forEach.call(doc.querySelectorAll('.td-tabs[data-td-tabs]'), controller.enhance);
-    controller.applyHash();
+    function enhanceContent() {
+      groupAdjacentBlocks(doc);
+      Array.prototype.forEach.call(doc.querySelectorAll('.td-tabs[data-td-tabs]'), controller.enhance);
+      controller.applyHash();
+    }
+    enhanceContent();
+    if (doc.addEventListener) doc.addEventListener('td:content-unlocked', enhanceContent);
     if (win.addEventListener) {
       win.addEventListener('hashchange', function () { controller.applyHash(); });
     }

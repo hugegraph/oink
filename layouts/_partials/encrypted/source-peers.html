@@ -8,16 +8,12 @@
 {{- $known := dict -}}
 {{- range .pages }}{{ with .File }}{{ $known = merge $known (dict (replace .Filename `\` "/") true) }}{{ end }}{{ end -}}
 {{- $explicit := $page.Params.translationkey | default "" -}}
-{{- $group := path.Join $page.File.Dir $page.File.TranslationBaseName -}}
-{{- $languages := slice -}}
-{{- range hugo.Sites }}{{ $languages = $languages | append .Language.Lang }}{{ end -}}
+{{- $group := $page.Path -}}
 {{- range $build.catalog.files -}}
   {{- $physical := replace .filename `\` "/" -}}
   {{- if isset $known $physical }}{{ continue }}{{ end -}}
-  {{- if not (in (slice ".md" ".markdown" ".mdown" ".html" ".htm") (lower (path.Ext .path))) }}{{ continue }}{{ end -}}
-  {{- $stem := strings.TrimSuffix (path.Ext .path) (strings.TrimPrefix "/" .path) -}}
-  {{- $language := strings.TrimPrefix "." (path.Ext $stem) -}}
-  {{- if in $languages $language }}{{ $stem = strings.TrimSuffix (printf ".%s" $language) $stem }}{{ end -}}
+  {{- if not (partial "encrypted/is-page-source.html" (dict "path" .path "suffixes" $build.catalog.suffixes)) }}{{ continue }}{{ end -}}
+  {{- $stem := partial "encrypted/source-group.html" (dict "path" .path "languages" $build.catalog.languages) -}}
   {{- $samePath := eq $stem $group -}}
   {{- if and (not $explicit) (not $samePath) }}{{ continue }}{{ end -}}
   {{- $source := partialCached "encrypted/source-params.html" . $physical -}}
@@ -25,9 +21,10 @@
   {{- if and $samePath (or $source.params.translationkey $explicit) }}{{ $samePath = $sameKey }}{{ end -}}
   {{- if or $samePath $sameKey -}}
     {{- if not $source.valid }}{{ errorf "encrypted translation %s: cannot verify source policy" $page.Path }}{{ end -}}
-    {{- $policies = $policies | append (dict "Params" $source.params) -}}
+    {{- $policies = $policies | append (dict "Params" $source.params "valid" $source.valid) -}}
   {{- else if and $explicit (not $source.valid) -}}
     {{- errorf "encrypted translation %s: cannot verify translationKey source policy" $page.Path -}}
+    {{- $policies = $policies | append (dict "Params" (dict) "valid" false) -}}
   {{- end -}}
 {{- end -}}
 {{- return $policies -}}

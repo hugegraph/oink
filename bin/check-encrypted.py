@@ -96,7 +96,10 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
     # page model. A published translation must still inherit their policy.
     excluded = {"draft": {"draft": True}, "future": {"publishDate": "2999-01-01"},
                 "expired": {"expiryDate": "2000-01-01"}, "translation-key": {"draft": True},
-                "language-roots": {"draft": True}}
+                "language-roots": {"draft": True}, "custom-suffix": {"draft": True},
+                "language-case": {"draft": True}, "language-wrapper": {"draft": True},
+                "normalized-name": {"draft": True}, "disabled-language": {}, "disabled-roots": {},
+                "undeclared-disabled": {}}
     for name, exclusion in excluded.items():
         sibling = root / f"excluded-{name}"
         config = configuration(sibling)
@@ -105,7 +108,27 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
         translation = "blog/private/index.zh.md" if same_path else "blog/translated.zh.md"
         original_file = sibling / "content" / original
         translation_file = sibling / "content" / translation
-        if name == "language-roots":
+        output_path = "blog/private" if same_path else "blog/translated"
+        if name == "language-case":
+            original_file = sibling / "content/blog/private/index.EN.md"
+        if name == "language-wrapper":
+            original_file = sibling / "content/blog/private/index._language_en_.md"
+        if name == "normalized-name":
+            original_file = sibling / "content/blog/My Post.en.md"
+            translation_file = sibling / "content/blog/my-post.zh.md"
+            output_path = "blog/my-post"
+        if name == "custom-suffix":
+            config["mediaTypes"] = {"text/markdown": {"suffixes": ["md", "markdown", "mdown", "privmd"]}}
+            write(sibling / "hugo.json", json.dumps(config))
+            original_file = sibling / "content/blog/private/index.en.privmd"
+        if name in {"disabled-language", "disabled-roots", "undeclared-disabled"}:
+            config["defaultContentLanguage"] = "zh"
+            config["defaultContentLanguageInSubdir"] = True
+            config["disableLanguages"] = ["en"]
+            if name == "undeclared-disabled":
+                config["languages"].pop("en")
+            write(sibling / "hugo.json", json.dumps(config))
+        if name in {"language-roots", "disabled-roots"}:
             config["languages"]["en"]["contentDir"] = "english"
             config["languages"]["zh"]["contentDir"] = "chinese"
             write(sibling / "hugo.json", json.dumps(config))
@@ -132,11 +155,12 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
                 "PRIVATE_BODY_7d57b8a1_translation")
         result = build(sibling)
         assert result.returncode == 0, f"excluded peer policy failed: {name}\n{result.stderr}"
-        path = "blog/private" if same_path else "blog/translated"
-        html = (sibling / f"public/zh/{path}/index.html").read_text()
+        html = (sibling / f"public/zh/{output_path}/index.html").read_text()
         assert PAYLOAD.search(html), f"excluded peer was silently made public: {name}"
-        original_path = "blog/private" if same_path else "blog/original"
+        original_path = output_path if same_path else "blog/original"
         assert not (sibling / f"public/{original_path}/index.html").exists()
+        if name in {"disabled-language", "disabled-roots", "undeclared-disabled"}:
+            assert not (sibling / "public/en").exists(), "metadata scan enabled a disabled publication"
         scan_tree(sibling / "public")
         native_output = sibling / "public-native"
         assert build(sibling, native=True, destination=native_output).returncode != 0
@@ -156,6 +180,8 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
     print("PASS: excluded translations inherit encryption across language roots and translationKey paths, or fail closed")
 
 def main() -> None:
+    if not __debug__:
+        raise SystemExit("Publication checks require Python assertions; remove -O/PYTHONOPTIMIZE")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hugo", default="hugo")
     parser.add_argument("--helper", required=True, help="compiled oink-encrypt executable")
@@ -165,6 +191,7 @@ def main() -> None:
     hugo = shutil.which(args.hugo)
     if not helper or not hugo:
         parser.error("--helper and --hugo must identify executable files")
+    helper, hugo = str(Path(helper).resolve()), str(Path(hugo).resolve())
     if args.fixture and args.fixture.exists() and any(args.fixture.iterdir()):
         parser.error("--fixture must be a new or empty directory")
 
@@ -191,8 +218,17 @@ def main() -> None:
         site = args.fixture.resolve() if args.fixture else root / "success"
         configuration(site)
         protected = ("blog/protected", "blog/combined", "blog/secret", "docs/guide", "book/chapter")
+        plain = ("plain", "empty", "message", "hidden")
+        hidden_names = ("hidden", "combined")
+        # The independent encryption PR uses Hugo's native hiding. Once the
+        # Hidden feature is present, exercise its shorthand as well.
+        sugar = (ROOT / "layouts/_partials/discovery/hidden.html").is_file()
+        if sugar:
+            plain += ("sugar-hidden",)
+            protected += ("blog/sugar-combined",)
+            hidden_names += ("sugar-hidden", "sugar-combined")
         for lang in ("en", "zh"):
-            for name in ("plain", "empty", "message", "hidden"):
+            for name in plain:
                 params = {"title": f"PUBLIC_{name}_{lang}", "date": "2026-01-01"}
                 if name == "empty":
                     params["password"] = ""
@@ -200,6 +236,8 @@ def main() -> None:
                     params["message"] = "A hint alone keeps this public"
                 if name == "hidden":
                     params["build"] = {"list": "never", "render": "always"}
+                if name == "sugar-hidden" and lang == "en":
+                    params["hidden"] = True
                 article(site / f"content/blog/{name}/index.{lang}.md", params,
                         f"PUBLIC_BODY_{name}_{lang}")
             for name in protected:
@@ -215,6 +253,8 @@ def main() -> None:
                     params["message"] = "Small group preview / 小范围试阅"
                 if name == "blog/combined":
                     params["build"] = {"list": "never", "render": "always"}
+                if name == "blog/sugar-combined" and lang == "en":
+                    params["hidden"] = True
                 body = f"""## PRIVATE_HEADING_7d57b8a1_{lang}
 
 PRIVATE_BODY_7d57b8a1_{lang} 世界 🔐
@@ -229,6 +269,7 @@ $$ E = mc^2 $$
 {{{{< tab label="Second" >}}}}Second private tab{{{{< /tab >}}}}{{{{< /tabs >}}}}
 
 [Public article](/blog/plain/)
+[Home](/)
 """
                 article(site / f"content/{name}/index.{lang}.md", params, body)
         # Force the independently published search-body file, not only the index.
@@ -254,7 +295,7 @@ $$ E = mc^2 $$
                 assert '<noscript>' in html and 'type="password"' in html
                 assert "data-td-compare" in html, "comparison must use protected translations"
                 assert 'name="password"' not in html and 'name="pwd"' not in html
-            for name in ("plain", "empty", "message", "hidden"):
+            for name in plain:
                 html = (public / f"{prefix}blog/{name}/index.html").read_text()
                 assert f"PUBLIC_BODY_{name}_{lang}" in html
                 assert not PAYLOAD.search(html)
@@ -263,6 +304,11 @@ $$ E = mc^2 $$
             assert f"PUBLIC_SUMMARY_{lang}" in index
             assert f"PUBLIC_TITLE_blog_combined_{lang}" not in index
             assert f"PUBLIC_hidden_{lang}" not in index
+            if sugar:
+                assert f"PUBLIC_sugar-hidden_{lang}" not in index
+                assert f"PUBLIC_TITLE_blog_sugar-combined_{lang}" not in index
+                for name in ("sugar-hidden", "sugar-combined"):
+                    assert 'content="noindex, follow"' in (public / f"{prefix}blog/{name}/index.html").read_text()
             for file in ("index.xml", "llms.txt", "navigation.json", "docs/llms-full.txt",
                          "blog/index.md", "_print/blog/index.html", "book/book.json"):
                 assert (public / prefix / file).is_file(), (prefix, file)
@@ -272,11 +318,12 @@ $$ E = mc^2 $$
         # Native list:never must stay absent from every automatic output while
         # its original per-page HTML/Markdown/Print documents remain usable.
         direct = tuple(f"{prefix}{output}blog/{name}/" for prefix in ("", "zh/")
-                       for output in ("", "_print/") for name in ("hidden", "combined"))
+                       for output in ("", "_print/") for name in hidden_names)
         for path in public.rglob("*"):
             if path.is_file() and not path.relative_to(public).as_posix().startswith(direct):
                 value = path.read_bytes()
-                for marker in (b"PUBLIC_hidden_", b"PUBLIC_BODY_hidden_", b"PUBLIC_TITLE_blog_combined_"):
+                for marker in (b"PUBLIC_hidden_", b"PUBLIC_BODY_hidden_", b"PUBLIC_TITLE_blog_combined_",
+                               b"PUBLIC_sugar-hidden_", b"PUBLIC_BODY_sugar-hidden_", b"PUBLIC_TITLE_blog_sugar-combined_"):
                     assert marker not in value, f"unlisted page advertised: {path}"
         assert list(public.rglob("*.css")) and list(public.rglob("*.woff2")), "theme assets must remain public"
         count = scan_tree(public)
@@ -295,6 +342,23 @@ $$ E = mc^2 $$
         print("PASS: ordinary Hugo builds plain, empty-password and message-only articles")
 
         check_excluded_translations(root, build)
+
+        multihost = root / "multihost"
+        config = configuration(multihost)
+        for lang in ("en", "zh"):
+            config["languages"][lang]["baseURL"] = f"https://{lang}.example.org/"
+            article(multihost / f"content/blog/public.{lang}.md", {"title": "Public page"}, "Public page body")
+            params = {"title": "Private page"}
+            if lang == "en":
+                params["password"] = PASSWORD
+            article(multihost / f"content/blog/private.{lang}.md", params,
+                    "PRIVATE_BODY_7d57b8a1\n[Home](/)\n[Public page](/blog/public/)")
+        write(multihost / "hugo.json", json.dumps(config))
+        assert build(multihost).returncode == 0, "multihost public page links were rejected"
+        for lang in ("en", "zh"):
+            assert PAYLOAD.search((multihost / f"public/{lang}/blog/private/index.html").read_text())
+        scan_tree(multihost / "public")
+        print("PASS: multihost pages inherit protection and retain home/public-page links")
 
         failures = {
             "missing-secret": ({"password_env": "OINK_TEST_MISSING"}, "", {}),
@@ -315,6 +379,9 @@ $$ E = mc^2 $$
             "css-resource": ({"password": PASSWORD}, '<div style="background:url(/private.png)">Private</div>', {"static/private.png": "attachment"}),
             "svg-resource": ({"password": PASSWORD}, '<svg><use href="/private.svg#icon"></use></svg>', {"static/private.svg": "attachment"}),
             "extensionless-file": ({"password": PASSWORD}, '[Private attachment](/private-file)', {"static/private-file": "attachment"}),
+            "static-html-file": ({"password": PASSWORD}, '[Private report](/private.html)', {"static/private.html": "<!doctype html><p>PRIVATE_ATTACHMENT_7d57b8a1</p>"}),
+            "multihost-file": ({"password": PASSWORD}, '[Private attachment](/private-file)', {"static/private-file": "attachment"}),
+            "aliased-source": ({"password": PASSWORD, "draft": True}, "", {}),
             "public-include": ({"password": PASSWORD}, "", {}),
             "encryption-service-denied": ({"password": PASSWORD}, "", {}),
             "render-error": ({"password": PASSWORD}, '{{< unavailable_shortcode >}}', {}),
@@ -330,6 +397,16 @@ $$ E = mc^2 $$
             if name == "custom-content-directory":
                 config["contentDir"] = "articles"
                 source = failed / "articles/blog/private/index.en.md"
+            if name == "multihost-file":
+                for lang in ("en", "zh"):
+                    config["languages"][lang]["baseURL"] = f"https://{lang}.example.org/"
+                source = failed / "content/blog/private/index.zh.md"
+            if name == "aliased-source":
+                config["module"] = {"mounts": [{"source": "content", "target": "content"},
+                    {"source": "private-source", "target": "content/blog/first"},
+                    {"source": "private-source", "target": "content/blog/second"}]}
+                source = failed / "private-source/index.en.md"
+                article(failed / "content/blog/first/index.zh.md", {"title": "Published translation"}, "PRIVATE_BODY_7d57b8a1")
             article(source, {"title": "Private", **params},
                     body + "\nPRIVATE_BODY_7d57b8a1")
             if name == "conflicting-translations":
@@ -350,8 +427,8 @@ $$ E = mc^2 $$
             if name == "encryption-service-denied":
                 config["security"] = {"http": {"methods": ["GET"]}}
             write(failed / "hugo.json", json.dumps(config))
-            for relative in resources:
-                write(failed / relative, "PRIVATE_ATTACHMENT_7d57b8a1")
+            for relative, content in resources.items():
+                write(failed / relative, "PRIVATE_ATTACHMENT_7d57b8a1" if content == "attachment" else content)
             write(failed / "public/previous.txt", "Previously published safe content")
             before = digest(failed / "public")
             result = build(failed)
@@ -384,10 +461,21 @@ $$ E = mc^2 $$
         process = subprocess.Popen(command(interrupted), env=environment, cwd=ROOT,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         deadline = time.monotonic() + 10
+        staged = False
         while process.poll() is None and time.monotonic() < deadline:
             if any(path.is_dir() for path in interrupted.glob(".oink-encrypted-*/public")):
+                staged = True
                 break
             time.sleep(0.01)
+        if not staged:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.communicate(timeout=20)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+            raise AssertionError("interrupt fixture did not reach staged output before the deadline")
         assert process.poll() is None, "interrupt fixture finished before interruption"
         process.terminate()
         stdout, stderr = process.communicate(timeout=20)

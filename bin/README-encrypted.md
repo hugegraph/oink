@@ -51,8 +51,10 @@ amd64 and arm64. Download a build from a commit you trust. End users do not need
 Go, Node.js or Python. Maintainers can build the same standard-library-only tool:
 
 ```sh
-go build -trimpath -o oink-encrypt bin/oink-encrypt.go
+go build -trimpath -o /tmp/oink-encrypt bin/oink-encrypt.go
 ```
+
+On Windows, use `$env:TEMP\oink-encrypt.exe` as the output path.
 
 The repository's Go version is required to compile from source. Hugo 0.170.1 and
 Go 1.27.4 were used for validation. `--hugo /path/to/hugo` selects another binary.
@@ -89,7 +91,9 @@ must vendor those public assets first.
 
 Output and caches live in a private `.oink-encrypted-*` staging directory until
 all checks succeed. Failures and ordinary interruption preserve the previous
-publish directory. Hugo diagnostics can quote source text, so the helper keeps
+publish directory. A nonempty custom destination must carry a valid helper
+output marker; only this site's default `public/` has a migration exception.
+Hugo diagnostics can quote source text, so the helper keeps
 raw diagnostics in memory and prints only safe errors. A forced process kill can
 leave a private staging directory; never deploy it or upload it as a CI artifact.
 Only deploy the destination directory after a successful helper exit. A plain
@@ -122,6 +126,12 @@ pages; keep private attachments outside the published site. These checks cover
 OINK's built-in templates; custom templates/hooks remain trusted build code and
 must honor the same output boundary.
 
+Use canonical page URLs for local links in protected bodies. Existing Hugo alias
+redirects still work for readers, but links to them from protected bodies are
+conservatively rejected as separate files. Real rendered HTML pages, including
+Print outputs, remain valid link targets. Multi-host languages use their own
+publication roots when checking attachments.
+
 Translations inherit a shared protection state and password. Missing/empty
 values inherit a protected peer; conflicting non-empty values fail the build.
 Language-specific passwords are not supported in this version. Write protection
@@ -132,8 +142,21 @@ is not supported by encrypted builds: Hugo serializes its compiled rules as
 Move public cascade settings to section front matter. Hugo removes excluded
 translations before templates can inspect their resolved cascade policy; the
 helper refuses that ambiguity rather than reproducing Hugo's cascade matcher.
-Each encrypted
-operation gets its own random salt and nonce. `hidden: true` is independent:
+YAML, TOML and JSON front matter are supported; Org-style `#+` front matter is
+rejected rather than treated as an unprotected page. Hugo's resolved content
+types and suffixes also govern the source-policy scan, including custom suffixes.
+The `include` shortcode cannot copy unresolved content files with a front-matter
+header; keep reusable code/JSON snippets in assets or page resources instead.
+Mounting one physical
+source file at multiple logical content paths is also rejected; use distinct
+source files when different paths are required.
+An explicitly supplied `translationKey` must be a string; quote numeric-looking
+keys so native and raw-source policy identity cannot differ.
+Use Hugo's `disableLanguages` list to disable a language. The helper temporarily
+includes those sources in metadata inspection while preserving the original
+publication settings. The per-language `disabled: true` form is rejected;
+express it with `disableLanguages` instead.
+Each encrypted operation gets its own random salt and nonce. `hidden: true` is independent:
 combine it with a password to remove discovery entries while retaining the same
 URL and the password gate.
 
@@ -179,6 +202,14 @@ oink-encrypt --source . --destination public -- --minify --environment productio
 中设置密码/加密状态。站点配置级 `cascade` 会被 Hugo 序列化为空对象，无法检查，
 因此加密构建暂不支持；公开的级联设置可移到 section Front Matter。这样无需主题
 重写 Hugo 的级联匹配逻辑。
+支持 YAML、TOML、JSON Front Matter；Org 风格的 `#+` 头部会明确报错。
+源码策略扫描使用 Hugo 解析后的内容类型和扩展名，也支持自定义后缀。
+`include` 不允许复制带 Front Matter 且未解析为页面的内容文件；可复用的代码或
+JSON 片段请放在 assets 或页面资源中。
+同一物理源文件不能挂载到多个逻辑内容路径，避免译文保护状态因别名丢失。
+显式 `translationKey` 须为字符串，数字样式的键请加引号。
+停用语言请使用 Hugo 原生 `disableLanguages` 列表；工具仅在元数据检查时纳入这些
+源码，实际发布仍保持语言停用。暂不支持语言条目自身的 `disabled: true` 写法。
 
 加密工具仅依赖 Hugo 和操作系统，使用 Go 标准库完成
 PBKDF2-HMAC-SHA256（60 万次）与 AES-256-GCM；每次加密独立生成安全随机 Salt/IV。
@@ -189,6 +220,7 @@ PBKDF2-HMAC-SHA256（60 万次）与 AES-256-GCM；每次加密独立生成安�
 留在内存以防日志引用正文。**CI 仅上传成功构建的 public/**；不得上传源码、缓存或
 `.oink-encrypted-*` 私有暂存目录。强制结束进程可能留下暂存目录。直接运行 Hugo
 不是加密部署方式，任何失败构建留下的不完整输出都不能发布。
+自定义非空目标目录须有有效的工具产物标记；仅当前站点默认的 `public/` 允许首次迁移。
 
 读者在原 URL 输入密码，支持回车、错误提示与重新输入。连续错误分别等待
 2 / 10 / 50 / 250 / 1250… 秒，倒计时禁止重试；成功后重置，刷新重新锁定。
@@ -205,6 +237,9 @@ llms 等输出只保留公开信息/链接。翻译默认共用隐藏状态及�
 Swagger、Mermaid、Markmap、PlantUML、地图、ECharts、Infographic、Asciinema、Draw.io
 暂不支持。主题公共 CSS、字体和脚本正常发布。私人附件请放在发布目录之外；自定义
 模板/Hook 属于可信构建代码，也必须遵守正文和资源边界。
+加密正文中的站内链接请使用页面的规范 URL；现有 alias 仍可让读者跳转，但正文指向
+alias 文件的链接会被保守拒绝。真正渲染的 HTML/Print 页面可正常链接，多主机语言按
+各自发布根目录检查附件。
 
 静态站点的前端等待限制可以绕过，攻击者可下载密文离线猜测密码；60 万次派生仅提高
 每次猜测的成本，不能让短密码变安全。Hidden 仅减少可发现性，不是访问控制；已获密码

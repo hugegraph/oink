@@ -20,6 +20,7 @@
 {{- range $pages }}{{ $policies = $policies | append (dict "Params" .Params) }}{{ end -}}
 {{- range partial "encrypted/source-peers.html" (dict "page" . "pages" $pages) }}{{ $policies = $policies | append . }}{{ end -}}
 {{- range $policies -}}
+  {{- if and (isset . "valid") (not .valid) }}{{ $enabled = true }}{{ $valid = false }}{{ end -}}
   {{- if isset .Params "password" -}}
     {{- $value := .Params.password -}}
     {{- if ne (printf "%T" $value) "string" -}}
