@@ -8,7 +8,7 @@
 {{- $groups := slice -}}
 {{- range $plural, $_ := $page.Site.Taxonomies -}}
   {{- if in $exclude $plural }}{{ continue }}{{ end -}}
-  {{- with $page.GetTerms $plural -}}
+  {{- with partial "discovery/pages.html" ($page.GetTerms $plural) -}}
     {{- $groups = $groups | append (dict
         "plural" $plural
         "icon" (partial "taxonomy-icon.html" (dict "page" $page "plural" $plural "kind" "term"))

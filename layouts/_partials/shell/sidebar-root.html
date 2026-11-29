@@ -41,7 +41,7 @@
 {{- /* A term's members are root-homogeneous in practice. */ -}}
 {{- if eq $page.Kind "term" -}}
   {{- $tops := slice -}}
-  {{- range $page.Pages }}{{ with .FirstSection }}{{ $tops = $tops | append . }}{{ end }}{{ end -}}
+  {{- range partial "discovery/pages.html" $page.Pages }}{{ with .FirstSection }}{{ $tops = $tops | append . }}{{ end }}{{ end -}}
   {{- $tops = $tops | uniq -}}
   {{- if eq (len $tops) 1 }}{{ $root = index $tops 0 }}{{ end -}}
 {{- end -}}

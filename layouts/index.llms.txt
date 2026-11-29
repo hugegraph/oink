@@ -75,22 +75,25 @@ that agent-docs tooling applies to llms.txt entries. */ -}}
 page is listed, not only the sections, because an index that stops at the
 section level tells an agent nothing about what the site actually documents. */ -}}
 {{ with .Site.GetPage (printf "/%s" $config.docsSection) -}}
-  {{ $pages := partial "discovery/pages.html" .RegularPagesRecursive -}}
-  {{ if or $pages .Sections -}}
+  {{ if not (partialCached "discovery/hidden.html" . .Site.BaseURL .Language.Lang .Path) -}}
+  {{ $pages := partial "discovery/pages.html" .RegularPages -}}
+  {{ $sections := partial "discovery/pages.html" .Sections -}}
+  {{ if or $pages $sections -}}
     {{ "\n" -}}
 
     ## Documentation index
 
     {{- "\n\n" -}}
-    {{ range partial "discovery/pages.html" .Sections -}}
+    {{ range $sections -}}
       {{ template "llms-entry" (dict "page" . "depth" 0) -}}
       {{ range partial "discovery/pages.html" .RegularPagesRecursive -}}
         {{ template "llms-entry" (dict "page" . "depth" 1) -}}
       {{ end -}}
     {{ end -}}
-    {{ range partial "discovery/pages.html" .RegularPages -}}
+    {{ range $pages -}}
       {{ template "llms-entry" (dict "page" . "depth" 0) -}}
     {{ end -}}
+  {{ end -}}
   {{ end -}}
 {{ end -}}
 

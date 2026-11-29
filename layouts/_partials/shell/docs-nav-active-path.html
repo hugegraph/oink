@@ -5,7 +5,7 @@
 {{- range .nodes -}}
   {{- $node := . -}}
   {{- with $target := $page.Site.GetPage .page -}}
-    {{- if not $target.Params.toc_hide -}}
+    {{- if and (not $target.Params.toc_hide) (not (partialCached "discovery/hidden.html" $target $target.Site.BaseURL $target.Language.Lang $target.Path)) -}}
       {{- if eq $target $page -}}
         {{- $path = $path | append $target -}}
       {{- else -}}

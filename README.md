@@ -201,6 +201,11 @@ normal builds. A hidden setting only on an excluded translation cannot affect
 its published peers. Set `hidden: true` on each published translation, or
 inherit it from an applicable shared section `cascade`.
 
+Hidden applies to the page and its translations, not automatically to a
+section's descendants. To hide a whole subtree, use Hugo's section front
+matter `cascade: {hidden: true}`; otherwise public descendants remain eligible
+for global indexes such as search.
+
 Hidden controls discovery, not access: manual links and `ref`/`relref` still
 work, and a public source repository still exposes the source. Custom templates
 that list pages should call `partial "discovery/pages.html" COLLECTION`;
@@ -222,6 +227,10 @@ Gallery）、分类数量、前后篇、搜索、RSS、Sitemap 和聚合 Print/M
 **注意：** Hugo 默认完全排除草稿、未来发布及已过期的页面。如果隐藏配置
 只存在于这类被排除的译文中，已发布译文无法继承；请在每个已发布译文中
 同样设置 `hidden: true`，或从共同适用的栏目 `cascade` 继承该配置。
+
+Hidden 作用于当前页面及其翻译，不自动隐藏整个栏目后代。整段隐藏请在栏目
+Front Matter 使用 Hugo 原生 `cascade: {hidden: true}`；否则未隐藏的后代仍可
+进入站内搜索等全局索引。
 
 Hidden 不是访问控制：手工链接、`ref`/`relref` 仍有效，公开源码仍可读取。
 自定义自动列表模板需通过 `partial "discovery/pages.html" COLLECTION` 过滤。

@@ -5,7 +5,7 @@
 {{- range .Alphabetical -}}
   {{- $pages := partial "discovery/pages.html" .Pages -}}
   {{- if and $pages (not (partialCached "discovery/hidden.html" .Page .Page.Site.BaseURL .Page.Language.Lang .Page.Path)) -}}
-    {{- $terms = $terms | append (dict "Page" .Page "Pages" $pages "Count" (len $pages)) -}}
+    {{- $terms = $terms | append (dict "Term" .Term "Page" .Page "Pages" $pages "Count" (len $pages)) -}}
   {{- end -}}
 {{- end -}}
 {{- return (sort $terms "Count" "desc") -}}

@@ -7,7 +7,7 @@
   {{- $root = false -}}
 {{- else if eq .Kind "term" -}}
   {{- $tops := slice -}}
-  {{- range .Pages }}{{ with .FirstSection }}{{ $tops = $tops | append . }}{{ end }}{{ end -}}
+  {{- range partial "discovery/pages.html" .Pages }}{{ with .FirstSection }}{{ $tops = $tops | append . }}{{ end }}{{ end -}}
   {{- $tops = $tops | uniq -}}
   {{- if eq (len $tops) 1 }}{{ $root = index $tops 0 }}{{ else }}{{ $root = false }}{{ end -}}
 {{- end -}}

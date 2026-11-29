@@ -1,6 +1,6 @@
 {{- $page := . -}}
 {{- with index $page.Site.Taxonomies "series" -}}
-  {{- with $page.GetTerms "series" -}}
+  {{- with partial "discovery/pages.html" ($page.GetTerms "series") -}}
     {{- $term := index . 0 -}}
     {{- $members := partial "series-pages.html" $term -}}
     {{- $total := len $members -}}

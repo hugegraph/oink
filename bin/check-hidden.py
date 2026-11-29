@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -14,6 +15,119 @@ from test_site import ROOT, run_hugo_process
 def write(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(value, encoding="utf-8")
+
+
+def check_discovery_edges(hugo: str, theme: Path = ROOT) -> None:
+    """Exercise navigation and taxonomy consumers that do not list blog bodies."""
+    with tempfile.TemporaryDirectory(prefix="oink-hidden-edges-") as temp:
+        site = Path(temp)
+        public = site / "public"
+        config = {
+            "baseURL": "https://example.org/", "title": "Discovery edges",
+            "theme": theme.name, "themesDir": str(theme.parent),
+            "taxonomies": {"tag": "tags", "category": "categories",
+                           "author": "authors", "series": "series", "keyword": "keywords"},
+            "outputs": {"home": ["HTML", "RSS", "LLMS", "NAVJSON"],
+                        "section": ["HTML", "RSS", "markdown", "print"],
+                        "page": ["HTML", "markdown", "print"]},
+            "params": {"offline_search": True, "offline_search_index": "content",
+                       "ui": {"blog_index_toggle": True}},
+        }
+        write(site / "hugo.json", json.dumps(config))
+
+        def page(name: str, params: dict, body: str = "") -> None:
+            write(site / f"content/{name}.md", json.dumps(params, ensure_ascii=False) + "\n\n" + body)
+
+        for section in ("blog", "docs", "book"):
+            page(f"{section}/_index", {"title": section.title()},
+                 '{{< book-toc depth=2 >}}' if section == "book" else "")
+        page("blog/one", {"title": "Public one", "tags": ["zulu", "side-root", "private-term", "z", "ä"],
+                          "authors": ["private-author"], "series": ["private-series"], "keywords": ["private-keyword"]})
+        page("blog/two", {"title": "Public two", "tags": ["zulu"], "series": ["private-series"]})
+        page("blog/three", {"title": "Public three", "tags": ["alpha"]})
+        page("docs/public", {"title": "Public docs"})
+        page("docs/private", {"title": "PRIVATE_DOCS_ENTRY", "hidden": True, "tags": ["side-root"]})
+        for name, value in (("native", "never"), ("false", False), ("zero", "0")):
+            page(f"blog/{name}", {"title": f"Private {name}", "tags": [f"{name}-only"],
+                                 "series": ["unlisted-series"], "build": {"list": value}})
+        page("blog/uppercase", {"title": "Public native fallback", "build": {"list": "NEVER"}})
+        page("blog/string-false", {"title": "Public string fallback", "build": {"list": "false"}})
+        for plural, term in (("tags", "private-term"), ("authors", "private-author"),
+                             ("series", "private-series"), ("keywords", "private-keyword")):
+            page(f"{plural}/{term}/_index", {"title": f"PRIVATE_TERM_{plural}", "hidden": True})
+        for term, title in (("alpha", "Zulu label"), ("zulu", "Alpha label"), ("z", "Z key"), ("ä", "Umlaut key")):
+            page(f"tags/{term}/_index", {"title": title})
+        page("tags/authored-empty/_index", {"title": "Public empty term"}, "Authored landing")
+        page("categories/_index", {"title": "Public empty taxonomy"}, "Authored landing")
+        page("blog/empty/_index", {"title": "Empty public archive"})
+        page("blog/empty/private", {"title": "Private archive member", "hidden": True})
+        page("book/group/_index", {"title": "PRIVATE_DIVIDER", "sidebar_divider": True,
+                                  "build": {"render": "never"}})
+        page("book/group/private", {"title": "Private chapter", "hidden": True})
+        page("book/empty/_index", {"title": "Public empty divider", "sidebar_divider": True,
+                                  "build": {"render": "never"}})
+        write(site / "data/docs_nav.json", json.dumps({"sections": [{"page": "/docs", "children": [
+            {"page": "/docs/private"}, {"page": "/docs/public"}]}]}))
+        write(site / "layouts/_partials/hooks/body-end.html", '''
+{{ partial "taxonomy-terms-cloud.html" (dict "context" . "taxo" "tags") }}
+{{ if eq .Kind "term" }}<span data-review-sidebar="{{ with partial "shell/sidebar-root.html" . }}{{ .Path }}{{ end }}" data-review-taxonomy="{{ with partial "shell/taxonomy-root.html" . }}{{ .Path }}{{ end }}"></span>{{ end }}
+''')
+
+        def build() -> None:
+            result = run_hugo_process([hugo, "--source", str(site), "--cleanDestinationDir"],
+                                      capture_output=True, text=True, check=False)
+            assert result.returncode == 0, result.stdout + result.stderr
+
+        findings: dict[str, bool] = {}
+        build()
+        docs = (public / "docs/index.html").read_text()
+        findings["explicit docs_nav filters hidden nodes"] = "/docs/private/" not in docs and "PRIVATE_DOCS_ENTRY" not in docs
+        term = (public / "tags/side-root/index.html").read_text()
+        findings["term roots count visible members only"] = 'data-review-sidebar="/blog" data-review-taxonomy="/blog"' in term
+        article = (public / "blog/one/index.html").read_text()
+        cloud = re.search(r'<div class="taxonomy td-taxonomy-terms-cloud.*?</div>', article, re.S).group()
+        findings["public cloud preserves original taxonomy-key order"] = (
+            cloud.index("/tags/alpha/") < cloud.index("/tags/zulu/")
+            and cloud.index(">Z key</span>") < cloud.index(">Umlaut key</span>"))
+        findings["GetTerms badges, authors, series and metadata filter hidden terms"] = all(
+            term not in article + (public / "blog/index.html").read_text()
+            for term in ("private-term", "private-author", "private-series", "private-keyword", "PRIVATE_TERM_"))
+        sitemap = (public / "sitemap.xml").read_text()
+        findings["native unlisted-only terms and hidden-only taxonomies are noindex and absent from sitemap"] = all(
+            '<meta name="robots" content="noindex, follow">' in (public / path / "index.html").read_text()
+            and f"https://example.org/{path}/" not in sitemap
+            for path in ("tags/native-only", "tags/false-only", "tags/zero-only", "series", "authors"))
+        findings["ordinary authored empty taxonomy landings stay public"] = all(
+            '<meta name="robots" content="index, follow">' in (public / path / "index.html").read_text()
+            and f"https://example.org/{path}/" in sitemap
+            for path in ("tags/authored-empty", "categories"))
+        findings["native false/zero aliases and invalid string fallbacks match Hugo"] = all(
+            '<meta name="robots" content="noindex, follow">' in (public / f"blog/{name}/index.html").read_text()
+            for name in ("native", "false", "zero")) and all(
+            '<meta name="robots" content="index, follow">' in (public / f"blog/{name}/index.html").read_text()
+            for name in ("uppercase", "string-false"))
+        findings["empty blog archive has no view toggle"] = 'data-td-blog-index-toggle' not in (public / "blog/empty/index.html").read_text()
+        book_html = (public / "book/index.html").read_text()
+        book_toc = re.search(r'<nav\b[^>]*class="td-book-toc.*?</nav>', book_html, re.S)
+        assert book_toc, "book TOC fixture did not render"
+        findings["empty book divider is omitted from HTML and Markdown TOCs"] = (
+            "PRIVATE_DIVIDER" not in book_toc.group() and "PRIVATE_DIVIDER" not in (public / "book/index.md").read_text())
+        findings["ordinary authored empty dividers keep their sidebar heading"] = "Public empty divider" in book_html
+        page("docs/_index", {"title": "Hidden docs root", "hidden": True})
+        build()
+        findings["hidden docs root is omitted from llms grouping"] = "## Documentation index" not in (public / "llms.txt").read_text()
+        page("docs/_index", {"title": "Docs"})
+        (site / "content/docs/public.md").unlink()
+        (site / "data/docs_nav.json").unlink()
+        page("docs/hidden/_index", {"title": "Hidden section", "hidden": True})
+        page("docs/hidden/public", {"title": "PUBLIC_DESCENDANT"}, "Public descendant remains discoverable")
+        build()
+        findings["hidden-only docs groups produce no empty llms heading"] = "## Documentation index" not in (public / "llms.txt").read_text()
+        findings["section hiding does not implicitly hide public descendants"] = any(
+            "PUBLIC_DESCENDANT" in path.read_text() for path in public.glob("offline-search-index.*.json"))
+        for label, passed in findings.items():
+            print(f'{"PASS" if passed else "FAIL"}: {label}')
+        assert all(findings.values()), "discovery edge regressions: " + ", ".join(label for label, passed in findings.items() if not passed)
 
 
 def main() -> None:
@@ -203,6 +317,7 @@ HIDDEN_BODY_{section}_{lang}
             assert 'content="index, follow"' in (public / f"{prefix}blog/sugar/index.html").read_text()
         print("PASS: native build options, invalid/conflicting input, split search, manual links and restoration")
         print("PASS: published peers of draft/future/expired originals stay hidden with their explicit flag")
+    check_discovery_edges(args.hugo)
 
 
 if __name__ == "__main__":

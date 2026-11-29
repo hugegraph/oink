@@ -13,7 +13,7 @@
 {{- $s := $p.Site.GetPage $node.page -}}
 {{- if not $s -}}
   {{- warnf "docs navigation: page %s was not found; skipping the entry" $node.page -}}
-{{- else if not $s.Params.toc_hide -}}
+{{- else if and (not $s.Params.toc_hide) (not (partialCached "discovery/hidden.html" $s $s.Site.BaseURL $s.Language.Lang $s.Path)) -}}
   {{- $active := and (not $shouldDelayActive) (or (eq $s $p) (eq $node.url $currentURL)) -}}
   {{- $activePath := and (not $shouldDelayActive) (or (eq $s $p) ($p.IsDescendant $s) (in $activePages $s) (in $activeURLs $node.url)) -}}
   {{- $forceExpanded := $s.Params.sidebar_expanded | default false -}}
