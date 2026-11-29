@@ -65,10 +65,19 @@ def main() -> None:
             "unrendered": "hidden: true\nbuild:\n  render: never",
             "unlisted-unrendered": "build:\n  list: never\n  render: never",
         }
+        excluded = {
+            "draft": "draft: true", "future": "publishDate: 2999-01-01",
+            "expired": "expiryDate: 2000-01-01",
+        }
+        hidden.update({name: f"hidden: true\n{setting}" for name, setting in excluded.items()})
         for name, option in hidden.items():
             for lang in ("en", "zh"):
                 # One language controls the group; explicit false cannot leak it.
                 setting = option if lang == "en" else ("hidden: false" if name == "conflict" else "")
+                if name in excluded and lang == "zh":
+                    # Excluded originals have no Hugo Page. The documented
+                    # boundary requires a flag on the published translation.
+                    setting = "hidden: true"
                 write(site / f"content/blog/{name}/index.{lang}.md", f"""---
 title: HIDDEN_TITLE_{name}_{lang}
 date: 2026-01-02
@@ -150,9 +159,9 @@ HIDDEN_BODY_{section}_{lang}
             for prefix, lang in (("", "en"), ("zh/", "zh")):
                 for name in hidden:
                     path = public / f"{prefix}blog/{name}/index.html"
-                    unrendered = name in {"unrendered", "unlisted-unrendered"}
+                    unrendered = name in {"unrendered", "unlisted-unrendered", *excluded}
                     if unrendered and lang == "en":
-                        assert not path.exists(), "respect native render:never"
+                        assert not path.exists(), "respect native rendering and publication exclusions"
                         continue
                     html = path.read_text()
                     assert f"HIDDEN_BODY_{name}_{lang}" in html
@@ -193,6 +202,7 @@ HIDDEN_BODY_{section}_{lang}
             assert f"{prefix}blog/sugar/" in (public / f"{lang}/sitemap.xml").read_text()
             assert 'content="index, follow"' in (public / f"{prefix}blog/sugar/index.html").read_text()
         print("PASS: native build options, invalid/conflicting input, split search, manual links and restoration")
+        print("PASS: published peers of draft/future/expired originals stay hidden with their explicit flag")
 
 
 if __name__ == "__main__":

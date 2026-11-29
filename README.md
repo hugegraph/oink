@@ -190,10 +190,16 @@ hidden: true
 ```
 
 Set `hidden: false` or remove the flag and rebuild to restore discovery at the
-same URL. If any translation is hidden, all translations are hidden; an
-explicit conflicting `false` warns and stays hidden. Hugo's native
+same URL. Translations included in the current Hugo build share the hidden
+state: if any is hidden, the whole group is hidden; an explicit conflicting
+`false` warns and stays hidden. Hugo's native
 `build: {list: never, render: always}` also works and receives the same
 translation/noindex handling. No preprocessing or extra dependency is needed.
+
+**Note:** Hugo entirely excludes draft, future-dated and expired pages from
+normal builds. A hidden setting only on an excluded translation cannot affect
+its published peers. Set `hidden: true` on each published translation, or
+inherit it from an applicable shared section `cascade`.
 
 Hidden controls discovery, not access: manual links and `ref`/`relref` still
 work, and a public source repository still exposes the source. Custom templates
@@ -209,8 +215,14 @@ Gallery）、分类数量、前后篇、搜索、RSS、Sitemap 和聚合 Print/M
 输出均会排除该文章，页面带有 `noindex, follow`。
 
 设置 `hidden: false` 或删除该字段后重新构建，即可在原 URL 恢复公开发现。
-任一翻译隐藏时，所有翻译一起隐藏；显式冲突会告警并保持隐藏。原生
+参与当前 Hugo 构建的翻译共享隐藏状态：任一版本隐藏时，整组一起隐藏；
+显式冲突会告警并保持隐藏。原生
 `build: {list: never, render: always}` 同样支持，无需预处理或额外依赖。
+
+**注意：** Hugo 默认完全排除草稿、未来发布及已过期的页面。如果隐藏配置
+只存在于这类被排除的译文中，已发布译文无法继承；请在每个已发布译文中
+同样设置 `hidden: true`，或从共同适用的栏目 `cascade` 继承该配置。
+
 Hidden 不是访问控制：手工链接、`ref`/`relref` 仍有效，公开源码仍可读取。
 自定义自动列表模板需通过 `partial "discovery/pages.html" COLLECTION` 过滤。
 
