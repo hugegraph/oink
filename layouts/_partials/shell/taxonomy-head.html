@@ -6,11 +6,12 @@
      the term's title and its own page count.
      The rendered body of a taxonomy or term `_index.md` follows in the
      layout, not here. Author profiles keep `authors-profile.html`. */ -}}
+{{- $page := . -}}
 {{- $plural := .Data.Plural -}}
 {{- $label := partial "taxonomy-label.html" (dict "page" . "key" $plural) -}}
 {{- $icon := partial "taxonomy-icon.html" (dict "page" . "plural" $plural "kind" "taxonomy") -}}
 {{- if eq .Kind "term" -}}
-{{- $count := len .Pages -}}
+{{- $count := len (partial "discovery/pages.html" .Pages) -}}
 <header class="td-taxonomy-head td-taxonomy-head--term">
   {{- /* An enabled breadcrumb already names the taxonomy and links back to
        it one line above, so the kicker only appears where the trail is off
@@ -29,7 +30,7 @@
 </header>
 {{- else -}}
 {{- $count := 0 -}}
-{{- with index .Site.Taxonomies $plural }}{{ $count = len . }}{{ end -}}
+{{- with index .Site.Taxonomies $plural }}{{ $count = len (partialCached "discovery/taxonomy.html" . $page.Site.BaseURL $page.Language.Lang $plural) }}{{ end -}}
 <header class="td-taxonomy-head">
   <div class="td-taxonomy-head__row">
     <span class="td-taxonomy-head__icon" aria-hidden="true"><i class="{{ $icon }}"></i></span>

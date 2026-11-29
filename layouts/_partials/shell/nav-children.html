@@ -7,7 +7,7 @@
        stays with each consumer because the sidebar shows them while the
        reading chain skips them. */ -}}
 {{- $section := .section -}}
-{{- $children := union $section.Pages $section.Sections -}}
+{{- $children := partial "discovery/pages.html" (union $section.Pages $section.Sections) -}}
 {{- if eq $section.Type "blog" -}}
   {{- $children = partial "shell/blog-pages.html" $children -}}
 {{- else -}}

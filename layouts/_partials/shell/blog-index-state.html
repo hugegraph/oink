@@ -3,6 +3,7 @@
 {{ if (and .Parent .Parent.IsHome) -}}
   {{ $blogPages = .RegularPagesRecursive -}}
 {{ end -}}
+{{ $blogPages = partial "discovery/pages.html" $blogPages -}}
 {{ $mode := partial "validate.html" (dict
     "value" (partial "ui-param.html" (dict "page" . "key" "blog_index")) "kind" "enum"
     "allowed" (slice "list" "cards" "table" "gallery") "fallback" "list"

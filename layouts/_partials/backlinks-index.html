@@ -17,7 +17,7 @@
 {{- $basePath := strings.TrimSuffix "/" $parsedBase.Path -}}
 {{- $prefix := $site.LanguagePrefix -}}
 {{- $scratch := newScratch -}}
-{{- range $source := where $site.Pages "Kind" "in" (slice "home" "section" "page") -}}
+{{- range $source := partial "discovery/pages.html" (where $site.Pages "Kind" "in" (slice "home" "section" "page")) -}}
   {{- if not $source.RelPermalink }}{{ continue }}{{ end -}}
   {{- $clean := $source.RawContent -}}
   {{- $clean = replaceRE "(?s)```+.*?```+" " " $clean -}}

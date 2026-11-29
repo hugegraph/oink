@@ -8,6 +8,9 @@
     "annotation": {
       "description": "Page provenance / revision block at the end of a page. Front matter `annotation: false` turns it off for one page. Its upstream attribution line is driven by front matter (`upstream_link` plus `upstream_name`, `upstream_copyright`, `upstream_license`, `upstream_notice`); the theme declares no defaults for those because they are the site's own facts."
     },
+    "audio": {
+      "description": "Front matter key read by the theme's templates."
+    },
     "author": {
       "description": "Front matter key read by the theme's templates."
     },
@@ -80,6 +83,9 @@
     "footer_style": {
       "description": "Front matter key read by the theme's templates."
     },
+    "hidden": {
+      "description": "Front matter key read by the theme's templates."
+    },
     "hide_summary": {
       "description": "Front matter key read by the theme's templates."
     },
@@ -99,6 +105,9 @@
       "description": "Front matter key read by the theme's templates."
     },
     "lastmod_commit": {
+      "description": "Front matter key read by the theme's templates."
+    },
+    "locale": {
       "description": "Front matter key read by the theme's templates."
     },
     "manual_link": {
@@ -264,6 +273,9 @@
       "description": "Front matter key read by the theme's templates."
     },
     "upstream_source": {
+      "description": "Front matter key read by the theme's templates."
+    },
+    "videos": {
       "description": "Front matter key read by the theme's templates."
     }
   }

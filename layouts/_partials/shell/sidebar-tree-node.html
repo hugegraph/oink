@@ -31,7 +31,7 @@
       )
       true false
 -}}
-{{- $children := union $s.Pages $s.Sections -}}
+{{- $children := partial "discovery/pages.html" (union $s.Pages $s.Sections) -}}
 {{- $orderedChildren := $children.ByWeight -}}
 {{- if eq $s.Type "blog" -}}
   {{- $orderedChildren = partial "shell/blog-pages.html" $children -}}

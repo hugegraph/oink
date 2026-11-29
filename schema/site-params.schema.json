@@ -658,6 +658,9 @@
             }
           }
         },
+        "social": {
+          "description": "Read by the theme's templates; no declared default."
+        },
         "taxonomy": {
           "description": "Read by the theme's templates; no declared default.",
           "type": "object",
@@ -667,6 +670,9 @@
               "description": "Read by the theme's templates; no declared default."
             }
           }
+        },
+        "title": {
+          "description": "Read by the theme's templates; no declared default."
         },
         "upstream_modified": {
           "description": "Read by the theme's templates; no declared default."

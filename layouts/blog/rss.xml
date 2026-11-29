@@ -18,7 +18,7 @@
   {{- end }}
 {{- end }}
 {{- /* A blog section feed includes regular pages from all nested sections. */ -}}
-{{- $pages := .RegularPagesRecursive }}
+{{- $pages := partial "discovery/pages.html" .RegularPagesRecursive }}
 {{- $pages = $pages.ByDate.Reverse }}
 {{- $limit := .Site.Config.Services.RSS.Limit }}
 {{- if ge $limit 1 }}

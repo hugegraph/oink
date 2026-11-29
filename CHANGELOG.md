@@ -6,6 +6,15 @@ sites keep the `github.com/pgsty/oink` module path instead of moving to a
 `/v2` path. Version 1.6.0 retired several in this way, and 1.8.0 replaces
 the `social` shortcode of 1.7.0 with a callout. A patch release only fixes.
 
+## Unreleased
+
+### Added
+
+- `hidden: true` keeps direct article URLs readable while excluding every
+  translation from automatic discovery and aggregate outputs. Native Hugo
+  `build.list: never` receives the same noindex and translation handling.
+  Invalid or conflicting flags warn and retain the hidden state.
+
 ## [1.8.0] — 2026-11-28
 
 Paper looks as it did in 1.6.0 again. Its 1.7.0 refresh grows into a preset

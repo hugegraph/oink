@@ -19,7 +19,7 @@
   </ol>
   {{- else }}
   <ul class="td-blog-posts-list">
-    {{- range .Pages.ByDate.Reverse }}
+    {{- range (partial "discovery/pages.html" .Pages).ByDate.Reverse }}
       {{- partial "shell/blog-row.html" (dict "page" .) -}}
     {{- end }}
   </ul>

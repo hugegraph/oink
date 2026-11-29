@@ -5,7 +5,7 @@
 {{- $plural := $taxonomyPage.Data.Plural | default ($taxonomyPage.Title | urlize) -}}
 {{- $taxonomy := index $page.Site.Taxonomies $plural -}}
 <div class="td-navbar-taxonomy-tags" data-td-taxonomy="{{ $plural }}">
-  {{- range $taxonomy.ByCount }}
+  {{- range partialCached "discovery/taxonomy.html" $taxonomy $page.Site.BaseURL $page.Language.Lang $plural }}
   <a class="td-navbar-taxonomy-tag" href="{{ .Page.RelPermalink }}">
     <span class="td-navbar-taxonomy-tag__name">{{ .Page.LinkTitle }}</span>
     <span class="td-navbar-taxonomy-tag__count" aria-label="{{ .Count }}">{{ .Count }}</span>

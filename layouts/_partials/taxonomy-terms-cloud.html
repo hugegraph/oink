@@ -2,7 +2,7 @@
 {{ $taxo := .taxo -}}
 {{ $title := .title -}}
 {{ if isset $context.Site.Taxonomies (lower $taxo) -}}
-  {{ $taxonomy := index $context.Site.Taxonomies (lower $taxo) -}}
+  {{ $taxonomy := partialCached "discovery/taxonomy.html" (index $context.Site.Taxonomies (lower $taxo)) $context.Site.BaseURL $context.Language.Lang (lower $taxo) -}}
   {{ if (gt (len $taxonomy) 0) -}}
     <div class="taxonomy td-taxonomy-terms-cloud taxo-{{ urlize $taxo }}">
       {{ with $title -}}

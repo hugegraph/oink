@@ -366,6 +366,9 @@ jobs:
       - name: Check four-state goldens
         run: python3 bin/check-goldens.py
 
+      - name: Check hidden article discovery and restoration
+        run: python3 bin/check-hidden.py
+
       - name: Check the stylesheet layers and their assembly
         run: python3 bin/check-stylesheets.py
 

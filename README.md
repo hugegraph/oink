@@ -174,6 +174,48 @@ hugo --cleanDestinationDir --gc --minify --environment production \
 
 See [From scratch](https://oink.pgsty.com/docs/start/from-scratch/), [Add docs to a project](https://oink.pgsty.com/docs/start/add-docs/), and the [configuration reference](https://oink.pgsty.com/docs/customize/config/) for output formats and deployment.
 
+## Hidden articles
+
+Add `hidden: true` to an article's front matter, then build with your usual
+`hugo` command. Its URL, body, resources, translations and per-page reading
+outputs remain available. Automatic lists (including all four blog views),
+taxonomy counts, reading navigation, search, feeds, sitemap and aggregate
+Print/Markdown/LLMS outputs omit it. The page carries `noindex, follow`.
+
+```yaml
+---
+title: Preview notes
+hidden: true
+---
+```
+
+Set `hidden: false` or remove the flag and rebuild to restore discovery at the
+same URL. If any translation is hidden, all translations are hidden; an
+explicit conflicting `false` warns and stays hidden. Hugo's native
+`build: {list: never, render: always}` also works and receives the same
+translation/noindex handling. No preprocessing or extra dependency is needed.
+
+Hidden controls discovery, not access: manual links and `ref`/`relref` still
+work, and a public source repository still exposes the source. Custom templates
+that list pages should call `partial "discovery/pages.html" COLLECTION`;
+templates that use Hugo's unfiltered page collections bypass theme policy.
+
+<details>
+<summary>中文说明</summary>
+
+在文章 Front Matter 设置 `hidden: true`，照常运行 `hugo` 即可。文章原 URL、
+正文、资源、翻译及单篇阅读输出保持可用；自动博客列表（列表、卡片、表格、
+Gallery）、分类数量、前后篇、搜索、RSS、Sitemap 和聚合 Print/Markdown/LLMS
+输出均会排除该文章，页面带有 `noindex, follow`。
+
+设置 `hidden: false` 或删除该字段后重新构建，即可在原 URL 恢复公开发现。
+任一翻译隐藏时，所有翻译一起隐藏；显式冲突会告警并保持隐藏。原生
+`build: {list: never, render: always}` 同样支持，无需预处理或额外依赖。
+Hidden 不是访问控制：手工链接、`ref`/`relref` 仍有效，公开源码仍可读取。
+自定义自动列表模板需通过 `partial "discovery/pages.html" COLLECTION` 过滤。
+
+</details>
+
 ## Documentation
 
 | Resource | Purpose |

@@ -10,7 +10,7 @@
 {{- $target := $p.Site.GetPage $node.page -}}
 {{- if not $target -}}
   {{- warnf "docs navigation: page %s was not found; skipping the entry" $node.page -}}
-{{- else if not $target.Params.toc_hide -}}
+{{- else if not (or $target.Params.toc_hide (partialCached "discovery/hidden.html" $target $target.Site.BaseURL $target.Language.Lang $target.Path)) -}}
   {{- $childNodes := slice -}}
   {{- range ($node.children | default (slice)) -}}
     {{- range partial "shell/nav-json-data-node.html" (dict "page" $p "node" .) -}}

@@ -9,7 +9,7 @@
 {{- range $plural, $taxonomy := $site.Taxonomies -}}
   {{- if eq $plural $exclude }}{{ continue }}{{ end -}}
   {{- $items := slice -}}
-  {{- range $taxonomy.ByCount -}}
+  {{- range partialCached "discovery/taxonomy.html" $taxonomy $site.BaseURL $site.Language.Lang $plural -}}
     {{- $count := 0 -}}
     {{- range .Pages -}}
       {{- if or $global (eq . $root) (.IsDescendant $root) -}}

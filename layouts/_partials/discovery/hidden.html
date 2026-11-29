@@ -1,0 +1,28 @@
+{{- /* One visibility policy for every automatically discovered page. A
+     translation cannot accidentally publish an article hidden in another
+     language. Native build.list: never also opts in, without changing Hugo's
+     rendering, GetPage, resources, or explicitly authored links. */ -}}
+{{- $hidden := false -}}
+{{- $visible := false -}}
+{{- range .AllTranslations -}}
+  {{- if isset .Params "hidden" -}}
+    {{- if ne (printf "%T" .Params.hidden) "bool" -}}
+      {{- warnf "front matter hidden must be a boolean at %s; hiding all translations" .Path -}}
+      {{- $hidden = true -}}
+    {{- else if .Params.hidden -}}
+      {{- $hidden = true -}}
+    {{- else -}}
+      {{- $visible = true -}}
+    {{- end -}}
+  {{- end -}}
+  {{- with .Params.build -}}
+    {{- if reflect.IsMap . }}{{ if eq .list "never" }}{{ $hidden = true }}{{ end }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- if and $hidden $visible -}}
+  {{- warnf "conflicting hidden states at %s; hiding all translations" .Path -}}
+{{- end -}}
+{{- if and (eq .Kind "term") .Pages -}}
+  {{- if not (partial "discovery/pages.html" .Pages) }}{{ $hidden = true }}{{ end -}}
+{{- end -}}
+{{- return $hidden -}}

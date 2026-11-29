@@ -130,7 +130,9 @@
 
 {{/* Every baseof template records the format in the page store before head is
 rendered, so read that instead of re-deriving it from the output-format lists. */ -}}
-{{ if and hugo.IsProduction (ne $outputFormat "print") (ne .Site.Language.Lang "xx") -}}
+{{ if and (ne $outputFormat "print") (partialCached "discovery/hidden.html" . .Site.BaseURL .Language.Lang .Path) -}}
+<meta name="robots" content="noindex, follow">
+{{ else if and hugo.IsProduction (ne $outputFormat "print") (ne .Site.Language.Lang "xx") -}}
 <meta name="robots" content="index, follow">
 {{ else -}}
 <meta name="robots" content="noindex, nofollow">
