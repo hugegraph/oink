@@ -54,7 +54,7 @@
   {{- if fileExists $path -}}
     {{- /* GetPage also resolves build.list=never pages. Match the physical
          source across languages: GetPage alone falls back to its own locale.
-         A whole page omitted from this build (for example a draft) has no
+         A whole page omitted from this build (for example an unpublished page) has no
          resolved policy, so it must not be included as an unchecked raw file. */ -}}
     {{- $resolved := false -}}
     {{- $filename := replace (path.Join hugo.WorkingDir $path) "\\" "/" -}}
