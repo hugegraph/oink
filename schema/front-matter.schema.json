@@ -5,6 +5,9 @@
   "type": "object",
   "additionalProperties": true,
   "properties": {
+    "_build": {
+      "description": "Front matter key read by the theme's templates."
+    },
     "annotation": {
       "description": "Page provenance / revision block at the end of a page. Front matter `annotation: false` turns it off for one page. Its upstream attribution line is driven by front matter (`upstream_link` plus `upstream_name`, `upstream_copyright`, `upstream_license`, `upstream_notice`); the theme declares no defaults for those because they are the site's own facts."
     },
@@ -274,9 +277,6 @@
           "minLength": 1
         }
       ]
-    },
-    "translationkey": {
-      "description": "Front matter key read by the theme's templates."
     },
     "upstream_link": {
       "description": "Front matter key read by the theme's templates."

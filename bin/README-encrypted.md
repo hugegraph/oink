@@ -102,6 +102,8 @@ leave a private staging directory; never deploy it or upload it as a CI artifact
 Only deploy the destination directory after a successful helper exit. A plain
 Hugo invocation rejects protected content; it is not the encrypted deployment
 command. An incomplete output from any failed build must never be deployed.
+A failed direct Hugo run may already have copied resources; its output is not
+a deployment artifact. Use the helper's successful final destination instead.
 
 ### Reading and supported content
 
@@ -152,11 +154,16 @@ helper refuses that ambiguity rather than reproducing Hugo's cascade matcher.
 YAML, TOML and JSON front matter are supported; Org-style `#+` front matter is
 rejected rather than treated as an unprotected page. Hugo's resolved content
 types and suffixes also govern the source-policy scan, including custom suffixes.
-In encrypted sites, `include` cannot copy unresolved content files with a
-front-matter header. Ordinary sites may include verified public YAML/TOML/JSON
-sources, including empty passwords and message-only metadata; explicit
-protection or unverifiable headers are still rejected. Keep reusable code/JSON
-snippets in assets or page resources when they are not page sources.
+In encrypted sites, `include` cannot copy unresolved page sources with a
+front-matter header. Hugo's native content suffixes identify those sources,
+including custom suffixes. Verified public non-page JSON snippets remain usable
+in encrypted sites too. Ordinary sites may also include verified public
+YAML/TOML/JSON sources, including empty passwords and message-only metadata.
+Explicit protection or unverifiable headers are still rejected. Reusable code
+and JSON snippets can also live in assets or page resources.
+An encrypted article cannot include an unresolved raw file from the content
+tree: Hugo may publish that file separately even when its included text is
+encrypted. Put private reusable snippets under assets and include them there.
 Mounting one physical
 source file at multiple logical content paths is also rejected; use distinct
 source files when different paths are required.
@@ -214,10 +221,13 @@ oink-encrypt --source . --destination public -- --minify --environment productio
 重写 Hugo 的级联匹配逻辑。
 支持 YAML、TOML、JSON Front Matter；Org 风格的 `#+` 头部会明确报错。
 源码策略扫描使用 Hugo 解析后的内容类型和扩展名，也支持自定义后缀。
-加密站点的 `include` 不允许复制带 Front Matter 且未解析为页面的内容文件。
-普通站点仍可引用已确认公开的 YAML/TOML/JSON 源文件，包括空密码或仅有 message
-的元数据；显式要求保护或无法验证的头部仍会被拒绝。非页面用途的代码或 JSON
-片段可放在 assets 或页面资源中。
+加密站点的 `include` 不允许复制带 Front Matter 且未解析的页面源文件，页面后缀
+使用 Hugo 原生配置判定，也包括自定义后缀。已确认公开的非页面 JSON 片段在加密
+站点中仍可引用。普通站点也可引用已确认公开的 YAML/TOML/JSON 源文件，包括空密码
+或仅有 message 的元数据；显式要求保护或无法验证的头部仍会被拒绝。可复用代码和
+JSON 片段也可放在 assets 或页面资源中。
+受保护文章不能直接 include 内容目录中未解析为页面的原始文件，因为 Hugo 可能把
+该文件另行明文发布。私有的可复用片段请放在 assets 中再引用。
 同一物理源文件不能挂载到多个逻辑内容路径，避免译文保护状态因别名丢失。
 显式 `translationKey` 须为字符串，数字样式的键请加引号。
 停用语言请使用 Hugo 原生 `disableLanguages` 列表；工具仅在元数据检查时纳入这些
@@ -232,6 +242,7 @@ PBKDF2-HMAC-SHA256（60 万次）与 AES-256-GCM；每次加密独立生成安�
 留在内存以防日志引用正文。**CI 仅上传成功构建的 public/**；不得上传源码、缓存或
 `.oink-encrypted-*` 私有暂存目录。强制结束进程可能留下暂存目录。直接运行 Hugo
 不是加密部署方式，任何失败构建留下的不完整输出都不能发布。
+直接运行 Hugo 即使失败，也可能已复制资源文件；应只部署工具成功生成的最终目录。
 自定义非空目标目录须有有效的工具产物标记；仅当前站点默认的 `public/` 允许首次迁移。
 替换前会再次核验目标目录。不支持 `renderSegments` 局部构建，避免把实际跳过的页面
 误判为已生成的 HTML 而放行同路径静态附件。

@@ -393,6 +393,8 @@ $$ E = mc^2 $$
             "multihost-file": ({"password": PASSWORD}, '[Private attachment](/private-file)', {"static/private-file": "attachment"}),
             "aliased-source": ({"password": PASSWORD, "draft": True}, "", {}),
             "public-include": ({"password": PASSWORD}, "", {}),
+            "protected-json-include": ({"password": PASSWORD}, '{{< include file="/blog/snippet.json" code=true >}}', {"content/blog/snippet.json": '{"message":"PRIVATE_ATTACHMENT_7d57b8a1"}'}),
+            "protected-text-include": ({"password": PASSWORD}, '{{< include file="/blog/snippet.txt" code=true >}}', {"content/blog/snippet.txt": "attachment"}),
             "encryption-service-denied": ({"password": PASSWORD}, "", {}),
             "render-error": ({"password": PASSWORD}, '{{< unavailable_shortcode >}}', {}),
         }

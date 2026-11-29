@@ -38,6 +38,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 KEY_SHAPE = re.compile(r"^[a-z][a-z0-9_]*$")
 
+# Hugo owns this legacy spelling. The encrypted route audit must inspect its
+# native precedence; it is not a new theme parameter or a general naming escape.
+NATIVE_PAGE_READS = {"_build": {"layouts/_partials/encrypted/preflight.html"}}
+
 # Maps that keep their nested shape because the feature has several settings.
 # Everything else nested under params must be flat.
 KEPT_MAPS = {
@@ -414,9 +418,10 @@ def check_shapes(site: dict[str, set[str]], page: dict[str, set[str]]) -> list[s
             )
     for key, files in sorted(page.items()):
         first = key.split(".")[0]
+        native_read = key in NATIVE_PAGE_READS and files <= NATIVE_PAGE_READS[key]
         for segment in key.split("."):
             require(
-                KEY_SHAPE.match(segment) is not None,
+                KEY_SHAPE.match(segment) is not None or native_read,
                 f"front matter key {key} is not snake_case (read in {sorted(files)[0]})",
                 errors,
             )
