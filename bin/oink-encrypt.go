@@ -91,7 +91,7 @@ func seal(content, password string, entropy io.Reader) (envelope, error) {
 // Body-only encryption cannot protect separately requested files. Reject media
 // and attachment links, including static/assets and raw HTML, before publishing.
 // Theme styles, fonts and scripts live outside this rendered-body boundary.
-var resourceTag = regexp.MustCompile(`(?i)^<(?:img|image|feimage|use|audio|video|source|track|iframe|object|embed|link|style)\b`)
+var resourceTag = regexp.MustCompile(`(?i)^<(?:base|img|image|feimage|use|audio|video|source|track|iframe|object|embed|link|style)\b`)
 var anchorTag = regexp.MustCompile(`(?i)^<a(?:\s|/|>)`)
 var environmentName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 var htmlTag = regexp.MustCompile(`(?is)<[a-z][a-z0-9:-]*(?:[^>"']|"[^"]*"|'[^']*')*>`)
@@ -121,7 +121,7 @@ func checkBody(content string) error {
 		if resourceTag.MatchString(tag) {
 			return errors.New("encrypted body contains media or external resources; remove them before publishing")
 		}
-		for _, name := range []string{"src", "srcset", "poster", "background", "data-src", "data-srcset", "data-poster", "data-td-spec-url"} {
+		for _, name := range []string{"src", "srcset", "poster", "background", "xlink:href", "data-src", "data-srcset", "data-poster", "data-td-spec-url"} {
 			if _, exists := attrs[name]; exists {
 				return errors.New("encrypted body contains media or external resources; remove them before publishing")
 			}
@@ -639,6 +639,12 @@ func checkConfiguration(ctx context.Context, hugo string, mountCommand []string,
 		if params["encrypted"] != true {
 			return errors.New("set params.encrypted: true before using oink-encrypt")
 		}
+		if value := config["rendersegments"]; value != nil {
+			segments, ok := value.([]any)
+			if !ok || len(segments) != 0 {
+				return errors.New("encrypted builds do not support renderSegments; render the complete site")
+			}
+		}
 		// Hugo serializes its compiled top-level cascade as {}, hiding the
 		// underlying keys. A non-null value is not safely distinguishable
 		// from a password cascade. Source-front-matter cascades are inspected
@@ -796,6 +802,35 @@ func contentPaths(ctx context.Context, hugo, src, private, dest string, args []s
 	return paths, nil
 }
 
+func checkDestination(src, dest string) error {
+	info, err := os.Lstat(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return errors.New("cannot inspect destination")
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("destination must be a directory, not a file or symlink")
+	}
+	entries, err := os.ReadDir(dest)
+	if err != nil {
+		return errors.New("cannot inspect destination contents")
+	}
+	if len(entries) > 0 && dest != filepath.Join(src, "public") {
+		marker := filepath.Join(dest, ".oink-encrypted-output")
+		info, err := os.Lstat(marker)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(publicationMarker)) {
+			return errors.New("choose a new or empty destination; refusing to replace an unmarked directory outside source/public")
+		}
+		data, err := os.ReadFile(marker)
+		if err != nil || string(data) != publicationMarker {
+			return errors.New("destination has an invalid oink-encrypt publication marker")
+		}
+	}
+	return nil
+}
+
 func build(ctx context.Context, args []string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("oink-encrypt", flag.ContinueOnError)
 	flags.SetOutput(stdout)
@@ -828,13 +863,6 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 	if rel, err := filepath.Rel(dest, src); err != nil || rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))) {
 		return errors.New("destination must not contain the source directory")
 	}
-	if info, err := os.Lstat(dest); err == nil {
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("destination must be a directory, not a file or symlink")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return errors.New("cannot inspect destination")
-	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 		return errors.New("cannot create destination parent")
 	}
@@ -854,20 +882,8 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 			}
 		}
 	}
-	entries, err := os.ReadDir(dest)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("cannot inspect destination contents")
-	}
-	if len(entries) > 0 && dest != filepath.Join(src, "public") {
-		marker := filepath.Join(dest, ".oink-encrypted-output")
-		info, err := os.Lstat(marker)
-		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(publicationMarker)) {
-			return errors.New("choose a new or empty destination; refusing to replace an unmarked directory outside source/public")
-		}
-		data, err := os.ReadFile(marker)
-		if err != nil || string(data) != publicationMarker {
-			return errors.New("destination has an invalid oink-encrypt publication marker")
-		}
+	if err := checkDestination(src, dest); err != nil {
+		return err
 	}
 	private, err := os.MkdirTemp(filepath.Dir(dest), ".oink-encrypted-")
 	if err != nil {
@@ -979,12 +995,19 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 	if ctx.Err() != nil {
 		return errors.New("build interrupted before publication")
 	}
+	// A different local writer may have changed an initially empty destination
+	// during rendering. Reapply the same ownership/type rules before replacing it.
+	if err := checkDestination(src, dest); err != nil {
+		return err
+	}
 	hadPrevious := false
 	if _, err := os.Lstat(dest); err == nil {
 		if err := os.Rename(dest, previous); err != nil {
 			return errors.New("cannot preserve previous publish directory")
 		}
 		hadPrevious = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return errors.New("cannot inspect destination before publication")
 	}
 	if err := os.Rename(staging, dest); err != nil {
 		if hadPrevious {

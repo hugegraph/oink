@@ -287,7 +287,7 @@ class EncryptedPolicy(unittest.TestCase):
         self.page("blog/a.md", "password: demo\ndraft: true\ntranslationKey: 0")
         self.page("translated/a.zh.md", 'translationKey: "0"')
         self.state_home("/translated/a")
-        self.assertIn("cannot verify translationKey source policy", self.build(False))
+        self.assertIn("cannot verify source policy", self.build(False))
         for output in (self.site / "public").rglob("*.html"):
             self.assertNotIn(MARKER, output.read_text())
 
@@ -327,6 +327,23 @@ class EncryptedPolicy(unittest.TestCase):
         self.build()
         self.assertEqual((self.site / "public/zh/index.html").read_text(), "true")
 
+    def test_translation_key_uses_native_top_level_metadata(self):
+        self.write("layouts/home.html", '{{ with site.GetPage "/blog/translated" }}'
+                   '{{ .TranslationKey }}|{{ (partial "encrypted/state.html" .).enabled }}{{ end }}')
+        for visible, private, expected in (
+            ("translationKey: shared\nparams: {translationKey: shadow}", "translationKey: shared", "shared"),
+            ("translationKey: shared", "translationKey: shared\nparams: {translationKey: shadow}", "shared"),
+            ("params: {translationKey: shadow}", "translationKey: /blog/translated", "/blog/translated"),
+            ("", "translationKey: /blog/translated", "/blog/translated"),
+        ):
+            with self.subTest(visible=visible, private=private):
+                self.page("private/a.en.md", "draft: true\npassword: demo\n" + private)
+                self.page("blog/translated.zh.md", visible)
+                self.build()
+                self.assertEqual((self.site / "public/zh/index.html").read_text(), expected + "|true")
+                for output in (self.site / "public").rglob("*.html"):
+                    self.assertNotIn(MARKER, output.read_text())
+
     def test_global_guard_closes_all_pages_without_authenticated_helper(self):
         self.page("blog/a.md")
         self.assertIn("ordinary Hugo must not publish protected content", self.build(False, helper=False))
@@ -356,9 +373,10 @@ class EncryptedPolicy(unittest.TestCase):
                 self.assertEqual(len(request["sites"]), 2)
                 for site in request["sites"]:
                     self.assertEqual(site["publishDir"], ("zh" if "zh.example" in site["baseURL"] else "en") if multihost else "")
-                    self.assertTrue(any(route.endswith("/ordinary/") for route in site["routes"]))
-                    self.assertTrue(any(route.endswith("/unlisted/") for route in site["routes"]))
+                    self.assertTrue(any("/_print/" not in route and route.endswith("/ordinary/") for route in site["routes"]))
+                    self.assertTrue(any("/_print/" not in route and route.endswith("/unlisted/") for route in site["routes"]))
                     self.assertTrue(any("/_print/" in route and route.endswith("/ordinary/") for route in site["routes"]))
+                    self.assertTrue(any("/_print/" in route and route.endswith("/unlisted/") for route in site["routes"]))
                     self.assertFalse(any(re.search(r"/(?:never|link|headless|excluded)/", route) for route in site["routes"]))
                     self.assertTrue(all(route.startswith("/site/" if "zh.example" in site["baseURL"] else "/base/") for route in site["routes"]))
 
@@ -370,6 +388,14 @@ class EncryptedPolicy(unittest.TestCase):
         self.assertEqual((self.site / "public/index.html").read_text(), "false")
         self.assertIn(MARKER, (self.site / "public/blog/a/index.html").read_text())
         self.assertEqual(self.metadata_requests, 0)
+
+    def test_preflight_rejects_nested_build_policy_shadow(self):
+        self.write("layouts/home.html", '{{ partialCached "encrypted/preflight.html" . "preflight" }}HOME')
+        for name in ("build", "_build"):
+            with self.subTest(name=name):
+                self.page("ghost.md", "build: {render: link}\nparams: {" + name + ": {render: always}}")
+                self.write("static/ghost/index.html", "SYNTHETIC_STATIC_ATTACHMENT")
+                self.assertIn("nested build/_build settings are unsupported", self.build(False))
 
     def test_global_guard_language_conflict_never_opens_a_translation(self):
         config = self.site / "hugo.yaml"

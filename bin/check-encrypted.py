@@ -96,6 +96,7 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
     # page model. A published translation must still inherit their policy.
     excluded = {"draft": {"draft": True}, "future": {"publishDate": "2999-01-01"},
                 "expired": {"expiryDate": "2000-01-01"}, "translation-key": {"draft": True},
+                "translation-key-shadow": {"draft": True},
                 "language-roots": {"draft": True}, "custom-suffix": {"draft": True},
                 "language-case": {"draft": True}, "language-wrapper": {"draft": True},
                 "normalized-name": {"draft": True}, "disabled-language": {}, "disabled-roots": {},
@@ -103,7 +104,7 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
     for name, exclusion in excluded.items():
         sibling = root / f"excluded-{name}"
         config = configuration(sibling)
-        same_path = name != "translation-key"
+        same_path = name not in {"translation-key", "translation-key-shadow"}
         original = "blog/private/index.en.md" if same_path else "blog/original.en.md"
         translation = "blog/private/index.zh.md" if same_path else "blog/translated.zh.md"
         original_file = sibling / "content" / original
@@ -137,6 +138,10 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
         key = {} if same_path else {"translationKey": "private-independent-paths"}
         source_params = {"title": "Excluded original", "password": PASSWORD,
                          "internal_notes": "PRIVATE_HEADER_7d57b8a1", **key, **exclusion}
+        translation_params = {"title": "Published translation", **key}
+        if name == "translation-key-shadow":
+            source_params["params"] = {"translationKey": "source-shadow"}
+            translation_params["params"] = {"translationKey": "visible-shadow"}
 
         def write_original() -> None:
             # Exercise Hugo's three native front matter decoders, including
@@ -151,7 +156,7 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
                 article(original_file, source_params, "PRIVATE_BODY_7d57b8a1_original")
 
         write_original()
-        article(translation_file, {"title": "Published translation", **key},
+        article(translation_file, translation_params,
                 "PRIVATE_BODY_7d57b8a1_translation")
         result = build(sibling)
         assert result.returncode == 0, f"excluded peer policy failed: {name}\n{result.stderr}"
@@ -174,7 +179,8 @@ def check_excluded_translations(root: Path, build: Callable[..., subprocess.Comp
             write_original()
         else:
             article(translation_file,
-                    {"title": "Conflicting translation", "password": CONFLICT, **key}, "PRIVATE_BODY_7d57b8a1_translation")
+                    {**translation_params, "title": "Conflicting translation", "password": CONFLICT},
+                    "PRIVATE_BODY_7d57b8a1_translation")
         assert build(sibling).returncode != 0, f"excluded peer failure was ignored: {name}"
         assert digest(sibling / "public") == before
     print("PASS: excluded translations inherit encryption across language roots and translationKey paths, or fail closed")
@@ -380,6 +386,10 @@ $$ E = mc^2 $$
             "svg-resource": ({"password": PASSWORD}, '<svg><use href="/private.svg#icon"></use></svg>', {"static/private.svg": "attachment"}),
             "extensionless-file": ({"password": PASSWORD}, '[Private attachment](/private-file)', {"static/private-file": "attachment"}),
             "static-html-file": ({"password": PASSWORD}, '[Private report](/private.html)', {"static/private.html": "<!doctype html><p>PRIVATE_ATTACHMENT_7d57b8a1</p>"}),
+            "body-base-url": ({"password": PASSWORD}, '<base href="/secret/"><a href="report.html">Report</a>', {"static/secret/report.html": "<!doctype html><p>PRIVATE_ATTACHMENT_7d57b8a1</p>"}),
+            "svg-link": ({"password": PASSWORD}, '<svg><a xlink:href="/private.html">Report</a></svg>', {"static/private.html": "<!doctype html><p>PRIVATE_ATTACHMENT_7d57b8a1</p>"}),
+            "render-segments": ({"password": PASSWORD}, '[Private report](/blog/attachment/)', {"static/blog/attachment/index.html": "<!doctype html><p>PRIVATE_ATTACHMENT_7d57b8a1</p>"}),
+            "nested-build-shadow": ({"password": PASSWORD}, '[Private report](/blog/attachment/)', {"static/blog/attachment/index.html": "<!doctype html><p>PRIVATE_ATTACHMENT_7d57b8a1</p>"}),
             "multihost-file": ({"password": PASSWORD}, '[Private attachment](/private-file)', {"static/private-file": "attachment"}),
             "aliased-source": ({"password": PASSWORD, "draft": True}, "", {}),
             "public-include": ({"password": PASSWORD}, "", {}),
@@ -401,6 +411,16 @@ $$ E = mc^2 $$
                 for lang in ("en", "zh"):
                     config["languages"][lang]["baseURL"] = f"https://{lang}.example.org/"
                 source = failed / "content/blog/private/index.zh.md"
+            if name == "render-segments":
+                config["renderSegments"] = ["private"]
+                config["segments"] = {"private": {"includes": [
+                    {"kind": "home"}, {"path": "/blog/private"}]}}
+                article(failed / "content/blog/attachment.md", {"title": "Page outside render segment"},
+                        "Public page must not make a static attachment a generated route")
+            if name == "nested-build-shadow":
+                article(failed / "content/blog/attachment.md", {
+                    "title": "Unrendered page", "build": {"render": "link"},
+                    "params": {"build": {"render": "always"}}}, "Public unrendered page body")
             if name == "aliased-source":
                 config["module"] = {"mounts": [{"source": "content", "target": "content"},
                     {"source": "private-source", "target": "content/blog/first"},
@@ -451,39 +471,44 @@ $$ E = mc^2 $$
         scan_tree(unwrapped / "public")
         print("PASS: a direct Hugo build fails without emitting protected plaintext")
 
-        interrupted = root / "interrupted"
-        configuration(interrupted)
-        for index in range(40):
-            article(interrupted / f"content/blog/private-{index}.md",
-                    {"title": f"Private {index}", "password": PASSWORD}, "PRIVATE_BODY_7d57b8a1")
-        write(interrupted / "public/previous.txt", "Previously published safe content")
-        before = digest(interrupted / "public")
-        process = subprocess.Popen(command(interrupted), env=environment, cwd=ROOT,
-                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        deadline = time.monotonic() + 10
-        staged = False
-        while process.poll() is None and time.monotonic() < deadline:
-            if any(path.is_dir() for path in interrupted.glob(".oink-encrypted-*/public")):
-                staged = True
-                break
-            time.sleep(0.01)
-        if not staged:
-            if process.poll() is None:
-                process.terminate()
-            try:
-                process.communicate(timeout=20)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
-            raise AssertionError("interrupt fixture did not reach staged output before the deadline")
-        assert process.poll() is None, "interrupt fixture finished before interruption"
-        process.terminate()
-        stdout, stderr = process.communicate(timeout=20)
-        assert process.returncode != 0
-        scan_bytes((stdout + stderr).encode(), "interrupted build log")
-        assert digest(interrupted / "public") == before
-        assert not list(interrupted.glob(".oink-encrypted-*"))
-        print("PASS: interruption removes private staging and preserves previous publication")
+        if os.name == "nt":
+            # terminate() uses TerminateProcess, not a catchable SIGTERM. It
+            # cannot validate the helper's graceful cancellation contract.
+            print("SKIP: graceful SIGTERM cleanup on Windows; other publication checks ran")
+        else:
+            interrupted = root / "interrupted"
+            configuration(interrupted)
+            for index in range(40):
+                article(interrupted / f"content/blog/private-{index}.md",
+                        {"title": f"Private {index}", "password": PASSWORD}, "PRIVATE_BODY_7d57b8a1")
+            write(interrupted / "public/previous.txt", "Previously published safe content")
+            before = digest(interrupted / "public")
+            process = subprocess.Popen(command(interrupted), env=environment, cwd=ROOT,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            deadline = time.monotonic() + 10
+            staged = False
+            while process.poll() is None and time.monotonic() < deadline:
+                if any(path.is_dir() for path in interrupted.glob(".oink-encrypted-*/public")):
+                    staged = True
+                    break
+                time.sleep(0.01)
+            if not staged:
+                if process.poll() is None:
+                    process.terminate()
+                try:
+                    process.communicate(timeout=20)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                raise AssertionError("interrupt fixture did not reach staged output before the deadline")
+            assert process.poll() is None, "interrupt fixture finished before interruption"
+            process.terminate()
+            stdout, stderr = process.communicate(timeout=20)
+            assert process.returncode != 0
+            scan_bytes((stdout + stderr).encode(), "interrupted build log")
+            assert digest(interrupted / "public") == before
+            assert not list(interrupted.glob(".oink-encrypted-*"))
+            print("PASS: interruption removes private staging and preserves previous publication")
         if args.fixture:
             print(f"Browser fixture: {site} (passwords are synthetic test values in this checker)")
 

@@ -7,24 +7,18 @@
 {{- if not $build.ready }}{{ return $policies }}{{ end -}}
 {{- $known := dict -}}
 {{- range .pages }}{{ with .File }}{{ $known = merge $known (dict (replace .Filename `\` "/") true) }}{{ end }}{{ end -}}
-{{- $explicit := $page.Params.translationkey | default "" -}}
-{{- $group := $page.Path -}}
+{{- $key := $page.TranslationKey -}}
 {{- range $build.catalog.files -}}
   {{- $physical := replace .filename `\` "/" -}}
   {{- if isset $known $physical }}{{ continue }}{{ end -}}
   {{- if not (partial "encrypted/is-page-source.html" (dict "path" .path "suffixes" $build.catalog.suffixes)) }}{{ continue }}{{ end -}}
   {{- $stem := partial "encrypted/source-group.html" (dict "path" .path "languages" $build.catalog.languages) -}}
-  {{- $samePath := eq $stem $group -}}
-  {{- if and (not $explicit) (not $samePath) }}{{ continue }}{{ end -}}
   {{- $source := partialCached "encrypted/source-params.html" . $physical -}}
-  {{- $sameKey := and $explicit (eq ($source.params.translationkey | default "") $explicit) -}}
-  {{- if and $samePath (or $source.params.translationkey $explicit) }}{{ $samePath = $sameKey }}{{ end -}}
-  {{- if or $samePath $sameKey -}}
-    {{- if not $source.valid }}{{ errorf "encrypted translation %s: cannot verify source policy" $page.Path }}{{ end -}}
-    {{- $policies = $policies | append (dict "Params" $source.params "valid" $source.valid) -}}
-  {{- else if and $explicit (not $source.valid) -}}
-    {{- errorf "encrypted translation %s: cannot verify translationKey source policy" $page.Path -}}
+  {{- if not $source.valid -}}
+    {{- errorf "encrypted translation %s: cannot verify source policy" $page.Path -}}
     {{- $policies = $policies | append (dict "Params" (dict) "valid" false) -}}
+  {{- else if eq ($source.params.translationkey | default $stem) $key -}}
+    {{- $policies = $policies | append (dict "Params" $source.params "valid" true) -}}
   {{- end -}}
 {{- end -}}
 {{- return $policies -}}

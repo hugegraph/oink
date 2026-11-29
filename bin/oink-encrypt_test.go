@@ -137,6 +137,10 @@ func TestBodyResourcePolicy(t *testing.T) {
 		`<a data-href="/guide/" href="private.pdf">file</a>`,
 		`<a title='href="/guide/"' href="private.pdf">file</a>`,
 		`<svg><filter><feImage href="private.png"/></filter></svg>`,
+		`<base href="/secret/"><a href="report.html">file</a>`,
+		`<BASE/href="/secret/"><a href="report.html">file</a>`,
+		`<svg><a xlink:href="/private.html">file</a></svg>`,
+		`<svg><a XLINK:HREF="/private.html">file</a></svg>`,
 		`<a download href="/opaque">file</a>`, `<a href="file.zip?token=x">file</a>`,
 		`<a/download href="private.html">file</a>`,
 		`<svg><use href="private.svg#shape"/></svg>`,
@@ -446,6 +450,7 @@ func TestBuildArgumentGuards(t *testing.T) {
 		{"--destination=x"}, {"-dx"}, {"--source", "x"}, {"-sx"},
 		{"--cacheDir=x"}, {"--resourceDir=x"}, {"--watch"}, {"-w"},
 		{"server"}, {"--renderToMemory"}, {"--renderStaticToDisk"}, {"--panicOnWarning"},
+		{"--renderSegments", "private"}, {"--renderSegments=private"},
 		{"new", "content", "changed.md"}, {"--minify", "mod", "get"},
 	} {
 		if validHugoArgs(args) == nil {
@@ -530,7 +535,10 @@ func fakeHugo(mode string) int {
 		case "config-language-direct-disabled":
 			fakeConfiguration(map[string]any{"languages": map[string]any{"en": map[string]any{}, "fr": map[string]any{"disabled": true}}})
 		case "config-language-zeroes":
-			fakeConfiguration(map[string]any{"defaultcontentlanguage": "zh", "languages": map[string]any{"en": map[string]any{}, "zh": map[string]any{}}})
+			if os.Getenv("HUGO_DISABLELANGUAGES") != "" && argValue("--lang") == "en" {
+				return 30 // Assert the helper's later metadata-query environment.
+			}
+			fakeConfiguration(map[string]any{"defaultcontentlanguage": "zh", "languages": map[string]any{"en": map[string]any{"disabled": os.Getenv("HUGO_DISABLELANGUAGES") != ""}, "zh": map[string]any{}}})
 		case "config-language-undeclared-disabled":
 			if argValue("--lang") == "en" {
 				return 24 // An undeclared disabled suffix is not a selectable site.
@@ -540,6 +548,14 @@ func fakeHugo(mode string) int {
 			fakeConfiguration(map[string]any{"languages": nil})
 		case "config-disabled-language-invalid":
 			fakeConfiguration(map[string]any{"disablelanguages": []any{false}})
+		case "config-render-segments":
+			fakeConfiguration(map[string]any{"rendersegments": []string{"private"}})
+		case "config-render-segments-language":
+			segments := []string{}
+			if argValue("--lang") == "fr" {
+				segments = []string{"private"}
+			}
+			fakeConfiguration(map[string]any{"rendersegments": segments, "languages": map[string]any{"en": map[string]any{}, "fr": map[string]any{}}})
 		case "config-cascade-top":
 			json.NewEncoder(os.Stdout).Encode(map[string]any{"params": map[string]any{"encrypted": true}, "cascade": []any{map[string]any{"password": testPassword}}})
 		case "config-cascade-params":
@@ -582,6 +598,31 @@ func fakeHugo(mode string) int {
 	if err := os.MkdirAll(dest, 0755); err != nil {
 		return 13
 	}
+	if mutation := os.Getenv("OINK_TEST_DEST_MUTATION"); mutation != "" {
+		actual := os.Getenv("OINK_TEST_MUTATION_DEST")
+		switch mutation {
+		case "filled", "marker-replaced":
+			if err := os.WriteFile(filepath.Join(actual, "external.txt"), []byte("external write during build"), 0600); err != nil {
+				return 25
+			}
+			if mutation == "marker-replaced" {
+				if err := os.WriteFile(filepath.Join(actual, ".oink-encrypted-output"), []byte("changed by another writer"), 0600); err != nil {
+					return 26
+				}
+			}
+		case "file", "symlink":
+			if err := os.Remove(actual); err != nil {
+				return 27
+			}
+			if mutation == "file" {
+				if err := os.WriteFile(actual, []byte("external write during build"), 0600); err != nil {
+					return 28
+				}
+			} else if err := os.Symlink(os.Getenv("OINK_TEST_LINK_TARGET"), actual); err != nil {
+				return 29
+			}
+		}
+	}
 	if mode == "interrupt" {
 		os.WriteFile(filepath.Join(dest, "unpublished.txt"), []byte(testPlaintext), 0600)
 		os.WriteFile(os.Getenv("OINK_TEST_READY"), []byte("ready"), 0600)
@@ -620,11 +661,15 @@ func fakeConfiguration(overrides map[string]any) {
 		"languages":              map[string]any{"en": map[string]any{}},
 		"cascade":                nil,
 		"disablelanguages":       []string{},
+		"rendersegments":         []string{},
 		"contenttypes":           map[string]any{"text/markdown": map[string]any{}, "text/html": map[string]any{}},
 		"mediatypes":             map[string]any{"text/markdown": map[string]any{"suffixes": []string{"md", "markdown", "mdown"}}, "text/html": map[string]any{"suffixes": []string{"html", "htm"}}},
 	}
 	if disabled := os.Getenv("HUGO_DISABLELANGUAGES"); disabled != "" {
 		config["disablelanguages"] = []string{disabled}
+	}
+	if segments := os.Getenv("HUGO_RENDERSEGMENTS"); segments != "" {
+		config["rendersegments"] = []string{segments}
 	}
 	for name, value := range overrides {
 		config[name] = value
@@ -685,7 +730,7 @@ func assertPrevious(t *testing.T, src, dest string) {
 }
 
 func TestBuildFailureAndSecretFailurePreservePublication(t *testing.T) {
-	for _, mode := range []string{"fail", "missing", "no-preflight", "no-required", "attachment", "mounts-fail", "mounts-large", "config-fail", "config-large", "config-unarmed", "config-string-flag", "config-language-unarmed", "config-language-direct-disabled", "config-language-invalid", "config-disabled-language-invalid", "config-content-invalid", "config-cascade-top", "config-cascade-params", "config-cascade-opaque", "config-cascade-presentation"} {
+	for _, mode := range []string{"fail", "missing", "no-preflight", "no-required", "attachment", "mounts-fail", "mounts-large", "config-fail", "config-large", "config-unarmed", "config-string-flag", "config-language-unarmed", "config-language-direct-disabled", "config-language-invalid", "config-disabled-language-invalid", "config-content-invalid", "config-render-segments", "config-render-segments-language", "config-cascade-top", "config-cascade-params", "config-cascade-opaque", "config-cascade-presentation"} {
 		t.Run(mode, func(t *testing.T) {
 			src, dest, args := buildFixture(t)
 			t.Setenv("OINK_ENCRYPT_TEST_HELPER", mode)
@@ -855,6 +900,16 @@ func TestDisabledLanguageInspectionDoesNotEnablePublication(t *testing.T) {
 	if err := build(context.Background(), args, io.Discard); err != nil {
 		t.Fatal("metadata inspection changed actual publication languages", err)
 	}
+}
+
+func TestEnvironmentRenderSegmentsCannotPublish(t *testing.T) {
+	src, dest, args := buildFixture(t)
+	t.Setenv("OINK_ENCRYPT_TEST_HELPER", "success")
+	t.Setenv("HUGO_RENDERSEGMENTS", "private")
+	if err := build(context.Background(), args, io.Discard); err == nil || !strings.Contains(err.Error(), "renderSegments") {
+		t.Fatal("native environment-selected partial rendering was accepted", err)
+	}
+	assertPrevious(t, src, dest)
 }
 
 func TestContentSuffixMetadata(t *testing.T) {
@@ -1035,6 +1090,50 @@ func TestMarkedDestinationCanBeRebuilt(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, "index.html")); err != nil {
 		t.Fatal("new output missing", err)
+	}
+}
+
+func TestDestinationIsRevalidatedBeforePublication(t *testing.T) {
+	for _, mutation := range []string{"filled", "marker-replaced", "file", "symlink"} {
+		t.Run(mutation, func(t *testing.T) {
+			if mutation == "symlink" && runtime.GOOS == "windows" {
+				t.Skip("symlink privileges vary on Windows")
+			}
+			_, _, args := buildFixture(t)
+			t.Setenv("OINK_ENCRYPT_TEST_HELPER", "success")
+			parent := t.TempDir()
+			dest := filepath.Join(parent, "release")
+			if err := os.Mkdir(dest, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if mutation == "marker-replaced" {
+				if err := os.WriteFile(filepath.Join(dest, ".oink-encrypted-output"), []byte(publicationMarker), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("OINK_TEST_DEST_MUTATION", mutation)
+			t.Setenv("OINK_TEST_MUTATION_DEST", dest)
+			t.Setenv("OINK_TEST_LINK_TARGET", t.TempDir())
+			if err := build(context.Background(), append(args, "--destination", dest), io.Discard); err == nil {
+				t.Error("destination changed during the build was replaced")
+			}
+			if mutation == "symlink" {
+				if info, err := os.Lstat(dest); err != nil || info.Mode()&os.ModeSymlink == 0 {
+					t.Error("replacement symlink was changed", err)
+				}
+			} else {
+				file := dest
+				if mutation != "file" {
+					file = filepath.Join(dest, "external.txt")
+				}
+				if b, err := os.ReadFile(file); err != nil || string(b) != "external write during build" {
+					t.Error("external writer's data was removed", err)
+				}
+			}
+			if dirs, _ := filepath.Glob(filepath.Join(parent, ".oink-encrypted-*")); len(dirs) != 0 {
+				t.Error("private staging was not cleaned", dirs)
+			}
+		})
 	}
 }
 

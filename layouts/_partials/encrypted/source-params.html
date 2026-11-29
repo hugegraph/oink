@@ -61,6 +61,7 @@
   {{- $valid = false -}}
 {{- end -}}
 {{- $params := dict -}}
+{{- $nestedBuild := false -}}
 {{- if $format -}}
   {{- if not $framed }}{{ $valid = false -}}
   {{- else if strings.TrimSpace $header -}}
@@ -72,6 +73,10 @@
         {{- if reflect.IsMap . -}}
           {{- range $key, $value := . -}}
             {{- $key = lower $key -}}
+            {{- /* Native Page.TranslationKey comes only from top-level metadata,
+                 even when a user param shadows the Params entry. */ -}}
+            {{- if eq $key "translationkey" }}{{ continue }}{{ end -}}
+            {{- if in (slice "build" "_build") $key }}{{ $nestedBuild = true }}{{ end -}}
             {{- if and (in (slice "password" "password_env" "encrypted") $key) (isset $params $key) (ne (jsonify (index $params $key)) (jsonify $value)) }}{{ $valid = false }}{{ end -}}
             {{- $params = merge $params (dict $key $value) -}}
           {{- end -}}
@@ -81,4 +86,4 @@
   {{- end -}}
 {{- end -}}
 {{- if and (isset $params "translationkey") (ne (printf "%T" $params.translationkey) "string") }}{{ $valid = false }}{{ end -}}
-{{- return (dict "valid" $valid "params" $params) -}}
+{{- return (dict "valid" $valid "params" $params "nestedBuild" $nestedBuild) -}}

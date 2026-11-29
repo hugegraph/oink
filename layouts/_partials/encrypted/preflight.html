@@ -19,7 +19,9 @@
     {{- /* render:link has an OutputFormat but produces no page. A static
          HTML file at that URL must remain an attachment, not a page route. */ -}}
     {{- $renders := true -}}
-    {{- with .Params.build -}}
+    {{- $buildConfig := .Params.build -}}
+    {{- if isset .Params "_build" }}{{ $buildConfig = .Params._build }}{{ end -}}
+    {{- with $buildConfig -}}
       {{- if reflect.IsMap . -}}
         {{- if or (eq .render false) (in (slice "never" "link" "0") (printf "%v" .render)) }}{{ $renders = false }}{{ end -}}
       {{- end -}}
@@ -41,6 +43,7 @@
   {{- if not (partial "encrypted/is-page-source.html" (dict "path" .path "suffixes" $build.catalog.suffixes)) }}{{ continue }}{{ end -}}
   {{- $source := partialCached "encrypted/source-params.html" . (replace .filename `\` "/") -}}
   {{- if not $source.valid }}{{ errorf "encrypted site: cannot verify source front matter" }}{{ end -}}
+  {{- if $source.nestedBuild }}{{ errorf "encrypted site: nested build/_build settings are unsupported; use top-level front matter" }}{{ end -}}
   {{- if partial "encrypted/has-policy.html" $source.params.cascade -}}
     {{- errorf "encrypted site: security settings in cascade are unsupported; use explicit page front matter" -}}
   {{- end -}}
