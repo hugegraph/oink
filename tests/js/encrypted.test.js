@@ -103,6 +103,8 @@ function environment(payload, { crypto = webcrypto, secure = true } = {}) {
   const input = node();
   const button = node();
   const status = node();
+  const countdown = node();
+  const feedback = node();
   const body = node();
   const source = node();
   source.textContent = JSON.stringify(payload);
@@ -113,6 +115,7 @@ function environment(payload, { crypto = webcrypto, secure = true } = {}) {
   const elements = new Map([
     ['form', form], ['[data-td-encrypted-password]', input], ['[data-td-encrypted-submit]', button],
     ['[data-td-encrypted-status]', status], ['[data-td-encrypted-body]', body],
+    ['[data-td-encrypted-countdown]', countdown], ['[data-td-encrypted-feedback]', feedback],
     ['[data-td-encrypted-payload]', source], ['[data-td-encrypted-labels]', labels],
   ]);
   root.querySelector = (selector) => elements.get(selector);
@@ -142,7 +145,7 @@ function environment(payload, { crypto = webcrypto, secure = true } = {}) {
     }
   }
   const controller = encrypted.enhance(root, doc, win);
-  return { root, form, input, button, status, body, source, controller, submit, advance, timers, doc, win };
+  return { root, form, input, button, status, countdown, body, source, controller, submit, advance, timers, doc, win };
 }
 
 test('keyboard submit locks immediately, clears the input and initializes only after successful authentication', async () => {
@@ -174,12 +177,13 @@ test('five consecutive failures block resubmission, update remaining time and ac
     await env.submit();
     assert.equal(env.body.innerHTML, '');
     assert.equal(env.button.disabled, true);
-    assert.match(env.status.textContent, new RegExp(`Wait ${seconds}s\\.`));
+    assert.equal(env.status.textContent, 'Incorrect or damaged.');
+    assert.match(env.countdown.textContent, new RegExp(`Wait ${seconds}s\\.`));
     env.input.value = 'demo';
     await env.submit();
     assert.equal(env.body.innerHTML, '', 'correct password must also wait');
     env.advance(1000);
-    assert.match(env.status.textContent, new RegExp(`Wait ${seconds - 1}s\\.`));
+    assert.match(env.countdown.textContent, new RegExp(`Wait ${seconds - 1}s\\.`));
     env.advance((seconds - 1) * 1000);
     assert.equal(env.button.disabled, false);
   }
@@ -187,6 +191,23 @@ test('five consecutive failures block resubmission, update remaining time and ac
   await env.submit();
   assert.equal(env.body.innerHTML, '<p>Recovered</p>');
   assert.equal(env.timers.size, 0);
+});
+
+test('countdown ticks do not repeatedly rewrite the live error announcement', async () => {
+  const env = environment(await encrypt('private', 'demo'));
+  env.input.value = 'wrong';
+  await env.submit();
+  const announcement = env.status.textContent;
+  let updates = 0;
+  Object.defineProperty(env.status, 'textContent', {
+    get: () => announcement, set() { updates += 1; },
+  });
+  env.advance(1000);
+  assert.match(env.countdown.textContent, /Wait 1s/);
+  env.advance(1000);
+  assert.equal(env.countdown.textContent, '');
+  assert.equal(env.button.disabled, false);
+  assert.equal(updates, 0);
 });
 
 test('a new document is locked again and forms do not share passwords or retry state', async () => {

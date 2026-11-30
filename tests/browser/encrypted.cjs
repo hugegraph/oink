@@ -53,6 +53,7 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  const button = page.locator('[data-td-encrypted-submit]');
  const body = page.locator('[data-td-encrypted-body]');
  const status = page.locator('[data-td-encrypted-status]');
+ const countdown = page.locator('[data-td-encrypted-countdown]');
  async function shot(name, surface = page) {
   if (!screenshotDir) return;
   fs.mkdirSync(screenshotDir, {recursive:true});
@@ -74,8 +75,14 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  assert.equal(await input.inputValue(), '');
  assert.equal(await button.isDisabled(),true);
  assert.equal(await body.innerHTML(),'');
- const wrongText = await status.textContent();
- assert.match(wrongText, /2/);
+ assert.ok(await status.textContent());
+ assert.match(await countdown.textContent(), /2/);
+ assert.equal(await countdown.getAttribute('aria-live'), 'off');
+ await page.evaluate(() => {
+  window.encryptedStatusUpdates = 0;
+  new MutationObserver(() => { window.encryptedStatusUpdates += 1; }).observe(
+   document.querySelector('[data-td-encrypted-status]'), {childList:true,characterData:true,subtree:true});
+ });
  // Attempts during the countdown cannot bypass the disabled button via Enter.
  await input.fill(password);
  await input.press('Enter');
@@ -86,6 +93,8 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  assert.equal(await body.innerHTML(),'');
  await page.clock.runFor(1);
  assert.equal(await button.isDisabled(),false);
+ assert.equal(await countdown.textContent(),'');
+ assert.equal(await page.evaluate(() => window.encryptedStatusUpdates),0);
  await page.clock.resume();
  const start = performance.now();
  await input.press('Enter');
@@ -95,6 +104,30 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  assert.equal(await page.locator('[data-td-encrypted-password]').count(),0);
  assert.equal(await page.locator('[data-td-encrypted-payload]').count(),0);
  assert.equal(await root.getAttribute('data-td-encrypted-open'),'');
+ // Reuse the ordinary content root's typography, including preset selectors.
+ const headingStyles = await body.evaluate(element => {
+  const comparison = document.createElement('div');
+  comparison.className = 'td-content';
+  comparison.innerHTML = element.innerHTML;
+  element.closest('.td-shell-article').appendChild(comparison);
+  const sample = root => Array.from(root.querySelectorAll('h2,h3'), heading => {
+   const style = getComputedStyle(heading);
+   return ['marginTop','marginBottom','fontSize','paddingTop','backgroundImage'].map(key => style[key]);
+  });
+  const preset = document.documentElement.getAttribute('data-td-preset');
+  const results = ['paper','ink','github'].map(value => {
+   document.documentElement.setAttribute('data-td-preset', value);
+   return {actual:sample(element),expected:sample(comparison)};
+  });
+  if (preset === null) document.documentElement.removeAttribute('data-td-preset');
+  else document.documentElement.setAttribute('data-td-preset', preset);
+  comparison.remove();
+  return results;
+ });
+ for (const sample of headingStyles) {
+  assert.ok(sample.actual.length, 'fixture must include a decrypted heading');
+  assert.deepEqual(sample.actual, sample.expected);
+ }
  // The real theme's deferred enhancements must initialize after decryption.
  await page.locator('[data-td-tabs-ready]').waitFor({state:'visible'});
  await page.locator('[data-td-code-copy]').first().waitFor({state:'visible'});
@@ -206,7 +239,7 @@ const wrong = 'OINK_RUNTIME_WRONG_7a9ca';
  assert.equal(await noJSPage.locator('[data-td-encrypted-submit]').isDisabled(),true);
  assert.ok(await noJSPage.locator('noscript').innerText());
  assert.deepEqual(errors,[]);
- console.log(JSON.stringify({browser:await browser.version(),url,checks:['locked','keyboard','wrong-password','2s-backoff','blocked-resubmit','correct-password','deferred-code-copy','tabs','math','refresh','sequential-forms-tabs','no-url-network-storage-password','mobile-dark-no-overflow','44px-target','independent-bilingual-iframe-passwords','inherited-translation-password','tamper','no-js'],unlock_ms:Math.round(unlockMs),screenshot_dir:screenshotDir||null},null,2));
+ console.log(JSON.stringify({browser:await browser.version(),url,checks:['locked','keyboard','wrong-password','2s-backoff','blocked-resubmit','quiet-countdown','correct-password','content-heading-styles','deferred-code-copy','tabs','math','refresh','sequential-forms-tabs','no-url-network-storage-password','mobile-dark-no-overflow','44px-target','independent-bilingual-iframe-passwords','inherited-translation-password','tamper','no-js'],unlock_ms:Math.round(unlockMs),screenshot_dir:screenshotDir||null},null,2));
  await browser.close();
  if(server) await new Promise(resolve=>server.close(resolve));
 })().catch(e=>{console.error(e);process.exit(1)});

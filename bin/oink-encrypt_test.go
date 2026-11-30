@@ -124,31 +124,30 @@ func TestBodyResourcePolicy(t *testing.T) {
 		`<a href="/guide/">Page</a><a href="https://example.org/guide.html">Page</a>`,
 		`<a title='href="private.pdf"' href="/guide/">Attribute example</a>`,
 		`<span style="color: red">Text</span><svg><path d="M 0 0 L 1 1"/></svg>`,
+		`<span title=it's>Unquoted apostrophe</span><a title="> and <" href="/guide/">Page</a>`,
+		`<a href="/guide/" href="private.pdf">First duplicate attribute wins</a>`,
 	} {
-		if err := checkBody(content); err != nil {
+		if _, err := checkBody(content); err != nil {
 			t.Errorf("ordinary content rejected: %s: %v", content, err)
 		}
 	}
 	for _, content := range []string{
 		`<img src="private.png">`, `<video poster="p.png"></video>`,
 		`<iframe srcdoc="private"></iframe>`, `<script src="private.js"></script>`,
-		`<a href="private.pdf">file</a>`, `<a href="private%2Epdf">file</a>`,
-		`<a title=">" href="private.pdf">file</a>`, `<img/src="private.png">`,
-		`<a data-href="/guide/" href="private.pdf">file</a>`,
-		`<a title='href="/guide/"' href="private.pdf">file</a>`,
+		`<img/src="private.png">`,
 		`<svg><filter><feImage href="private.png"/></filter></svg>`,
 		`<base href="/secret/"><a href="report.html">file</a>`,
 		`<BASE/href="/secret/"><a href="report.html">file</a>`,
 		`<svg><a xlink:href="/private.html">file</a></svg>`,
 		`<svg><a XLINK:HREF="/private.html">file</a></svg>`,
-		`<a download href="/opaque">file</a>`, `<a href="file.zip?token=x">file</a>`,
+		`<a download href="/opaque">file</a>`, `<area download href="/opaque">`,
 		`<a/download href="private.html">file</a>`,
 		`<svg><use href="private.svg#shape"/></svg>`,
 		`<div style="background-image:url('private.png')">Text</div>`,
 		`<div/style="background-image:url(private.png)">Text</div>`,
 		`<style>@import 'private.css';</style>`, `<table background="private.png"></table>`,
 	} {
-		if err := checkBody(content); err == nil {
+		if _, err := checkBody(content); err == nil {
 			t.Errorf("unprotected resource accepted: %s", content)
 		}
 	}
@@ -359,7 +358,7 @@ func TestPublishedLocalLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, href := range []string{"../download", "download?token=x#part", "/project/download", "https://example.test/project/download", "https://EXAMPLE.TEST/project/download", "https://example.test:443/project/download", "%64ownload", "../../project/download", "../report.html", "../report/index.html", "../report/", "../report"} {
+	for _, href := range []string{"../download", "download?token=x#part", "/project/download", "https://example.test/project/download", "https://EXAMPLE.TEST/project/download", "https://example.test:443/project/download", "%64ownload", "../../project/download", "../report.html", "../report/index.html", "../report/", "../report", "private.pdf", "private%2Epdf", "file.zip?token=x"} {
 		if err := checkPublishedLinks(root, []publicationLink{{href, page, base}}, sites); err == nil {
 			t.Errorf("static attachment accepted: %s", href)
 		}
@@ -428,6 +427,175 @@ func TestPublicationRoutesRejectUnsafeMetadata(t *testing.T) {
 	} {
 		if _, err := publicationTargets(sites); err == nil {
 			t.Errorf("unsafe publication metadata accepted: %#v", sites)
+		}
+	}
+}
+
+func TestReviewBodyLinksReachPublicationAudit(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "secret.html"), []byte("private static HTML"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := publicationTargets([]publicationSite{{BaseURL: "https://example.test/", Routes: []string{"/guide/"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{
+		`<span title=it's>Text<a href="/secret.html">attachment</a><span title=end'>`,
+		`<map><area href="/secret.html"></map>`,
+		`<a 'href="/guide/" href="/secret.html">attachment</a>`,
+		`<a title=">" href="/secret.html">attachment</a>`,
+	} {
+		e := &encryptor{token: "token"}
+		body, _ := json.Marshal(encryptRequest{Path: "/post/", BaseURL: "https://example.test/", Password: "demo", Content: content})
+		w := serviceRequest(e, "POST", "/encrypt", "token", "application/json", string(body))
+		if w.Code == http.StatusOK && checkPublishedLinks(root, e.links, sites) == nil {
+			t.Errorf("HTML attachment bypassed publication audit: %s", content)
+		}
+	}
+}
+
+func TestReviewExternalWebLinks(t *testing.T) {
+	for _, content := range []string{
+		`<a href="https://github.com/hugegraph/oink/blob/main/README.md">Source</a>`,
+		`<a href="https://external.test/public.php">Public page</a>`,
+	} {
+		if _, err := checkBody(content); err != nil {
+			t.Error("external page rejected by file extension", err)
+		}
+	}
+}
+
+func TestBodyLinkCollection(t *testing.T) {
+	// A title/data-href cannot mask the real href; '>' inside a quoted value
+	// cannot terminate a tag. Both anchor types use this one parsing result.
+	links, err := checkBody(`<span title=it's>Text</span><a title=">" href="private.pdf">A</a><a data-href="/guide/" href="private%2Epdf">B</a><a title='href="/guide/"' href="file.zip?token=x">C</a><area href="/opaque">`)
+	if err != nil || !reflect.DeepEqual(links, []string{"private.pdf", "private%2Epdf", "file.zip?token=x", "/opaque"}) {
+		t.Fatal("body links were hidden by surrounding attributes", links, err)
+	}
+}
+
+func TestAmbiguousAttributeEntityCannotHideAttachment(t *testing.T) {
+	root := t.TempDir()
+	// A browser preserves this unknown named entity in attribute context.
+	// html.UnescapeString uses text context and decodes only its &not prefix.
+	if err := os.WriteFile(filepath.Join(root, "probe&notit;.html"), []byte("private static HTML"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sites, err := publicationTargets([]publicationSite{{BaseURL: "https://example.test/", Routes: []string{"/"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links, err := checkBody(`<a href="/probe&notit;.html">link</a>`)
+	if err != nil {
+		return
+	}
+	t.Logf("Go attribute interpretation: %q", links)
+	for _, href := range links {
+		if err := checkPublishedLinks(root, []publicationLink{{href, "/post/", "https://example.test/"}}, sites); err != nil {
+			return
+		}
+	}
+	t.Fatal("text-context entity decoding hid the browser's static attachment target")
+}
+
+func TestCompleteAttributeEntitiesPreserveLinks(t *testing.T) {
+	links, err := checkBody(`<a href="/guide/?a=1&amp;b=2">A</a><a href="/&#103;uide/">B</a><a href="/&#x67;uide/">C</a><a href="/symbol&notin;.html">D</a><a href="/literal&amp;notit;.html">E</a>`)
+	if err != nil || !reflect.DeepEqual(links, []string{"/guide/?a=1&b=2", "/guide/", "/guide/", "/symbol∉.html", "/literal&notit;.html"}) {
+		t.Fatal("complete entities no longer match HTML attributes", links, err)
+	}
+}
+
+func TestReviewHostlessPublicationLinks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "guide"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "guide", "index.html"), []byte("public page"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{"/", "/sub/"} {
+		sites, err := publicationTargets([]publicationSite{{BaseURL: base, Routes: []string{base, base + "guide/"}}})
+		if err != nil {
+			t.Error("root-relative Hugo baseURL rejected", base, err)
+			continue
+		}
+		for _, href := range []string{"../guide/", "https://external.test/README.md", "https://external.test/public.php"} {
+			if err := checkPublishedLinks(root, []publicationLink{{href, base + "post/", base}}, sites); err != nil {
+				t.Error("ordinary link rejected", base, href, err)
+			}
+		}
+		if err := checkPublishedLinks(root, []publicationLink{{"../missing.pdf", base + "post/", base}}, sites); err == nil {
+			t.Error("missing local attachment accepted", base)
+		}
+	}
+}
+
+func TestReviewContentStaticMountOverlap(t *testing.T) {
+	src, _, args := buildFixture(t)
+	if err := os.MkdirAll(filepath.Join(src, "content", "nested"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "content", "nested", "secret.md"), []byte(testPlaintext), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(src, "static"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OINK_ENCRYPT_TEST_HELPER", "success")
+	for _, test := range []struct {
+		content, static string
+		overlap         bool
+	}{
+		{"content", "content", true}, {"content", ".", true},
+		{"content", "content/nested", true}, {"content/nested", "content", true},
+		{"content/nested/secret.md", "content/nested/secret.md", true},
+		{"content", "content/nested/secret.md", true}, {"content", "static", false},
+	} {
+		// Separate module records and both orders catch cross-module aliases too.
+		for _, reverse := range []bool{false, true} {
+			content, _ := json.Marshal(map[string]any{"dir": src, "mounts": []map[string]string{{"source": test.content, "target": "content"}}})
+			static, _ := json.Marshal(map[string]any{"dir": src, "mounts": []map[string]string{{"source": test.static, "target": "static/source"}}})
+			if reverse {
+				content, static = static, content
+			}
+			t.Setenv("OINK_TEST_MOUNTS", string(content)+"\n"+string(static))
+			_, err := contentPaths(context.Background(), args[3], src, t.TempDir(), filepath.Join(t.TempDir(), "publish"), nil, nil, nil, nil)
+			if (err != nil) != test.overlap {
+				t.Errorf("content %s/static %s/reverse %v: %v", test.content, test.static, reverse, err)
+			}
+		}
+	}
+	if runtime.GOOS != "windows" {
+		alias := filepath.Join(src, "static-alias")
+		if err := os.Symlink(filepath.Join(src, "content"), alias); err != nil {
+			t.Fatal(err)
+		}
+		mounts, _ := json.Marshal(map[string]any{"dir": src, "mounts": []map[string]string{{"source": "content", "target": "content"}, {"source": alias, "target": "static/source"}}})
+		t.Setenv("OINK_TEST_MOUNTS", string(mounts))
+		if _, err := contentPaths(context.Background(), args[3], src, t.TempDir(), filepath.Join(t.TempDir(), "publish"), nil, nil, nil, nil); err == nil {
+			t.Fatal("static symlink exposed a content mount")
+		}
+	}
+}
+
+func TestReviewUnmarkedDefaultDestination(t *testing.T) {
+	src, dest, args := buildFixture(t)
+	_ = os.Remove(filepath.Join(dest, ".oink-encrypted-output"))
+	for _, name := range []string{"CNAME", ".git"} {
+		if err := os.WriteFile(filepath.Join(dest, name), []byte("existing user file"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("OINK_ENCRYPT_TEST_HELPER", "success")
+	if err := build(context.Background(), args, io.Discard); err == nil {
+		t.Fatal("nonempty unmarked source/public was replaced")
+	}
+	assertPrevious(t, src, dest)
+	for _, name := range []string{"CNAME", ".git"} {
+		data, err := os.ReadFile(filepath.Join(dest, name))
+		if err != nil || string(data) != "existing user file" {
+			t.Error("unmarked destination changed", name, err)
 		}
 	}
 }
@@ -544,6 +712,11 @@ func fakeHugo(mode string) int {
 				return 24 // An undeclared disabled suffix is not a selectable site.
 			}
 			fakeConfiguration(map[string]any{"defaultcontentlanguage": "zh", "languages": map[string]any{"zh": map[string]any{}}})
+		case "config-language-case":
+			if argValue("--lang") == "zh-TW" || argValue("--lang") == "pt-br" {
+				return 25 // Keep native selectors; normalize only the catalog values.
+			}
+			fakeConfiguration(map[string]any{"defaultcontentlanguage": "EN", "languages": map[string]any{"en": map[string]any{}, "pt-BR": map[string]any{}}})
 		case "config-language-invalid":
 			fakeConfiguration(map[string]any{"languages": nil})
 		case "config-disabled-language-invalid":
@@ -702,12 +875,18 @@ func fakePost(req encryptRequest) ([]byte, error) {
 
 func buildFixture(t *testing.T) (string, string, []string) {
 	t.Helper()
-	src := t.TempDir()
+	src, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	dest := filepath.Join(src, "public")
 	if err := os.Mkdir(dest, 0755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dest, "previous.txt"), []byte("previous output"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dest, ".oink-encrypted-output"), []byte(publicationMarker), 0600); err != nil {
 		t.Fatal(err)
 	}
 	exe, err := os.Executable()
@@ -887,6 +1066,25 @@ func TestConfiguredLanguagesIncludeZeroValuedEntries(t *testing.T) {
 	}
 	if os.Getenv("HUGO_DISABLELANGUAGES") != "en" {
 		t.Fatal("metadata lookup changed the caller's publication configuration")
+	}
+}
+
+func TestConfiguredLanguageCaseMatchesSourceCatalog(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OINK_ENCRYPT_TEST_HELPER", "config-language-case")
+	t.Setenv("HUGO_DISABLELANGUAGES", "zh-TW")
+	got := map[string]bool{}
+	if err := checkConfiguration(context.Background(), exe, []string{"config", "mounts"}, nil, got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, map[string]bool{"en": true, "pt-br": true, "zh-tw": true}) {
+		t.Error("source catalog language casing differs", got)
+	}
+	if os.Getenv("HUGO_DISABLELANGUAGES") != "zh-TW" {
+		t.Fatal("metadata changed native publication configuration")
 	}
 }
 

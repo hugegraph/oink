@@ -88,68 +88,143 @@ func seal(content, password string, entropy io.Reader) (envelope, error) {
 	return envelope{1, iterations, enc(salt), enc(iv), enc(sealed)}, nil
 }
 
-// Body-only encryption cannot protect separately requested files. Reject media
-// and attachment links, including static/assets and raw HTML, before publishing.
-// Theme styles, fonts and scripts live outside this rendered-body boundary.
-var resourceTag = regexp.MustCompile(`(?i)^<(?:base|img|image|feimage|use|audio|video|source|track|iframe|object|embed|link|style)\b`)
-var anchorTag = regexp.MustCompile(`(?i)^<a(?:\s|/|>)`)
 var environmentName = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
-var htmlTag = regexp.MustCompile(`(?is)<[a-z][a-z0-9:-]*(?:[^>"']|"[^"]*"|'[^']*')*>`)
-var tagName = regexp.MustCompile(`(?i)^<[a-z][a-z0-9:-]*`)
+var namedAttributeReference = regexp.MustCompile(`&[A-Za-z][A-Za-z0-9]*;?`)
 
-// Consume a complete attribute and its quoted value together. Searching for
-// href/style inside arbitrary tag text mistakes data-href or a title for an
-// actual attribute. HTML accepts slash-separated and duplicate attributes;
-// like the browser, keep the first occurrence of a name.
-var htmlAttribute = regexp.MustCompile(`([^\s/="'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?`)
-
-func attributes(tag string) map[string]string {
-	out := map[string]string{}
-	rest := tag[len(tagName.FindString(tag)) : len(tag)-1]
-	for _, m := range htmlAttribute.FindAllStringSubmatch(rest, -1) {
-		name := strings.ToLower(m[1])
-		if _, exists := out[name]; !exists {
-			out[name] = html.UnescapeString(m[2] + m[3] + m[4])
+// Scan one start tag, not a DOM. A quote starts a quoted value only after '=';
+// the apostrophe in title=it's cannot swallow the next tag. Keep the first
+// duplicate attribute, as browsers do, and reject ambiguous malformed names.
+func scanHTMLTag(s string) (string, map[string]string, int, error) {
+	space := func(c byte) bool { return strings.ContainsRune(" \t\r\n\f", rune(c)) }
+	invalid := errors.New("encrypted body contains malformed HTML attributes")
+	i := 1 // The caller has found '<' followed by an ASCII letter.
+	for i < len(s) && !space(s[i]) && s[i] != '/' && s[i] != '>' {
+		if strings.ContainsRune("\"'<\x00=", rune(s[i])) {
+			return "", nil, 0, invalid
+		}
+		i++
+	}
+	name := strings.ToLower(s[1:i])
+	attrs := map[string]string{}
+	for i < len(s) {
+		for i < len(s) && (space(s[i]) || s[i] == '/') {
+			i++
+		}
+		if i == len(s) {
+			break
+		}
+		if s[i] == '>' {
+			return name, attrs, i + 1, nil
+		}
+		start := i
+		for i < len(s) && !space(s[i]) && s[i] != '/' && s[i] != '=' && s[i] != '>' {
+			if strings.ContainsRune("\"'<\x00", rune(s[i])) {
+				return "", nil, 0, invalid
+			}
+			i++
+		}
+		if start == i {
+			return "", nil, 0, invalid
+		}
+		attr := strings.ToLower(s[start:i])
+		for i < len(s) && space(s[i]) {
+			i++
+		}
+		value := ""
+		if i < len(s) && s[i] == '=' {
+			i++
+			for i < len(s) && space(s[i]) {
+				i++
+			}
+			if i == len(s) {
+				break
+			}
+			if s[i] == '\'' || s[i] == '"' {
+				quote := s[i]
+				i++
+				start = i
+				for i < len(s) && s[i] != quote {
+					i++
+				}
+				if i == len(s) {
+					break
+				}
+				value = s[start:i]
+				i++
+			} else {
+				start = i
+				for i < len(s) && !space(s[i]) && s[i] != '>' {
+					i++
+				}
+				value = s[start:i]
+			}
+		}
+		if _, exists := attrs[attr]; !exists {
+			// Go's text decoder expands the &not prefix of &notit;, while an
+			// HTML attribute preserves it. Reject partial/missing terminators
+			// instead of auditing a different URL from the browser's target.
+			for _, ref := range namedAttributeReference.FindAllString(value, -1) {
+				decoded := html.UnescapeString(ref)
+				if decoded != ref && (!strings.HasSuffix(ref, ";") || decoded == html.UnescapeString(strings.TrimSuffix(ref, ";"))+";") {
+					return "", nil, 0, errors.New("encrypted body contains ambiguous HTML entities; escape literal ampersands as &amp;")
+				}
+			}
+			attrs[attr] = html.UnescapeString(value)
 		}
 	}
-	return out
+	return "", nil, 0, invalid
 }
 
-func checkBody(content string) error {
-	for _, tag := range htmlTag.FindAllString(content, -1) {
-		attrs := attributes(tag)
-		if resourceTag.MatchString(tag) {
-			return errors.New("encrypted body contains media or external resources; remove them before publishing")
+// Body-only encryption cannot protect separately requested files. Reject media
+// and collect links for the publication audit in the same scan. Theme styles,
+// fonts and scripts live outside this rendered-body boundary.
+func checkBody(content string) ([]string, error) {
+	var links []string
+	for offset := 0; offset < len(content); {
+		start := strings.IndexByte(content[offset:], '<')
+		if start < 0 {
+			break
+		}
+		offset += start + 1
+		if offset == len(content) || (content[offset] < 'a' || content[offset] > 'z') && (content[offset] < 'A' || content[offset] > 'Z') {
+			continue
+		}
+		name, attrs, n, err := scanHTMLTag(content[offset-1:])
+		if err != nil {
+			return nil, err
+		}
+		offset += n - 1
+		switch name {
+		case "base", "img", "image", "feimage", "use", "audio", "video", "source", "track", "iframe", "object", "embed", "link", "style":
+			return nil, errors.New("encrypted body contains media or external resources; remove them before publishing")
 		}
 		for _, name := range []string{"src", "srcset", "poster", "background", "xlink:href", "data-src", "data-srcset", "data-poster", "data-td-spec-url"} {
 			if _, exists := attrs[name]; exists {
-				return errors.New("encrypted body contains media or external resources; remove them before publishing")
+				return nil, errors.New("encrypted body contains media or external resources; remove them before publishing")
 			}
 		}
 		css := strings.ToLower(attrs["style"])
 		if strings.Contains(css, `\`) || strings.Contains(css, "/*") || strings.Contains(css, "url") || strings.Contains(css, "image-set") || strings.Contains(css, "@import") {
-			return errors.New("encrypted body contains a CSS resource reference")
+			return nil, errors.New("encrypted body contains a CSS resource reference")
 		}
-		if !anchorTag.MatchString(tag) {
+		if name != "a" && name != "area" {
 			continue
 		}
 		if _, exists := attrs["download"]; exists {
-			return errors.New("encrypted body contains an unprotected attachment")
+			return nil, errors.New("encrypted body contains an unprotected attachment")
 		}
 		href := strings.TrimSpace(attrs["href"])
 		if strings.Contains(href, `\`) {
-			return errors.New("encrypted body contains an ambiguous resource link")
+			return nil, errors.New("encrypted body contains an ambiguous resource link")
 		}
-		u, err := url.Parse(href)
-		if err != nil {
-			return errors.New("encrypted body contains an invalid resource link")
+		if _, err := url.Parse(href); err != nil {
+			return nil, errors.New("encrypted body contains an invalid resource link")
 		}
-		ext := strings.ToLower(path.Ext(u.Path))
-		if ext != "" && ext != ".html" && ext != ".htm" {
-			return errors.New("encrypted body contains a file link; attachments are not encrypted")
+		if href != "" && !strings.HasPrefix(href, "#") {
+			links = append(links, href)
 		}
 	}
-	return nil
+	return links, nil
 }
 
 type encryptor struct {
@@ -226,15 +301,28 @@ func publicationRelative(base, target *url.URL) (string, bool, error) {
 	return rel, true, nil
 }
 
+func publicationBase(value string) (*url.URL, error) {
+	base, err := url.Parse(value)
+	if err != nil {
+		return nil, errors.New("invalid site URL for resource validation")
+	}
+	absolute := base.Host != "" && (base.Scheme == "http" || base.Scheme == "https")
+	relative := base.Host == "" && base.Scheme == "" && strings.HasPrefix(base.Path, "/")
+	if (!absolute && !relative) || base.User != nil || base.RawQuery != "" || base.Fragment != "" || strings.ContainsAny(base.Path, "\\\x00") {
+		return nil, errors.New("invalid site URL for resource validation")
+	}
+	return base, nil
+}
+
 func publicationTargets(sites []publicationSite) ([]publicationTarget, error) {
 	if len(sites) == 0 {
 		return nil, errors.New("Hugo publication routes are missing")
 	}
 	var targets []publicationTarget
 	for _, site := range sites {
-		base, err := url.Parse(site.BaseURL)
-		if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") || base.RawQuery != "" || base.Fragment != "" || strings.ContainsAny(base.Path, "\\\x00") {
-			return nil, errors.New("invalid site URL for resource validation")
+		base, err := publicationBase(site.BaseURL)
+		if err != nil {
+			return nil, err
 		}
 		dir := filepath.FromSlash(site.PublishDir)
 		if dir != "" && (!filepath.IsLocal(dir) || strings.Contains(site.PublishDir, `\`)) {
@@ -280,9 +368,9 @@ func publicationTargets(sites []publicationSite) ([]publicationTarget, error) {
 
 func checkPublishedLinks(root string, links []publicationLink, sites []publicationTarget) error {
 	for _, link := range links {
-		base, err := url.Parse(link.base)
-		if err != nil || base.Host == "" {
-			return errors.New("invalid site URL for resource validation")
+		base, err := publicationBase(link.base)
+		if err != nil {
+			return err
 		}
 		pageURL, err := base.Parse(link.page)
 		if err != nil {
@@ -306,6 +394,12 @@ func checkPublishedLinks(root string, links []publicationLink, sites []publicati
 		}
 		if site == nil {
 			continue
+		}
+		// Extensions describe an attachment only within this publication. An
+		// external README.md or PHP URL can be an ordinary public web page.
+		ext := strings.ToLower(path.Ext(target.Path))
+		if ext != "" && ext != ".html" && ext != ".htm" {
+			return errors.New("encrypted body contains a file link; attachments are not encrypted")
 		}
 		filename := filepath.Join(root, site.directory, filepath.FromSlash(rel))
 		info, err := os.Stat(filename)
@@ -421,7 +515,8 @@ func (e *encryptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{"valid":true}`)
 		return
 	}
-	if err := checkBody(req.Content); err != nil {
+	links, err := checkBody(req.Content)
+	if err != nil {
 		e.reject(w, err.Error())
 		return
 	}
@@ -432,14 +527,8 @@ func (e *encryptor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	e.mu.Lock()
 	e.count++
-	for _, tag := range htmlTag.FindAllString(req.Content, -1) {
-		if !anchorTag.MatchString(tag) {
-			continue
-		}
-		href := strings.TrimSpace(attributes(tag)["href"])
-		if href != "" && !strings.HasPrefix(href, "#") {
-			e.links = append(e.links, publicationLink{href, req.Path, req.BaseURL})
-		}
+	for _, href := range links {
+		e.links = append(e.links, publicationLink{href, req.Path, req.BaseURL})
 	}
 	e.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -619,7 +708,7 @@ func checkConfiguration(ctx context.Context, hugo string, mountCommand []string,
 			return errors.New("cannot inspect Hugo disabled language metadata")
 		}
 		if configuredLanguages != nil {
-			configuredLanguages[language] = true
+			configuredLanguages[strings.ToLower(language)] = true
 		}
 	}
 	languages := []string{""}
@@ -669,7 +758,7 @@ func checkConfiguration(ctx context.Context, hugo string, mountCommand []string,
 				return errors.New("cannot inspect Hugo language metadata")
 			}
 			if configuredLanguages != nil {
-				configuredLanguages[defaultLanguage] = true
+				configuredLanguages[strings.ToLower(defaultLanguage)] = true
 			}
 			for lang, value := range all {
 				settings, ok := value.(map[string]any)
@@ -681,7 +770,7 @@ func checkConfiguration(ctx context.Context, hugo string, mountCommand []string,
 					return errors.New("encrypted builds require disableLanguages instead of languages.<lang>.disabled")
 				}
 				if configuredLanguages != nil {
-					configuredLanguages[lang] = true
+					configuredLanguages[strings.ToLower(lang)] = true
 				}
 				if lang != defaultLanguage {
 					languages = append(languages, lang)
@@ -691,6 +780,16 @@ func checkConfiguration(ctx context.Context, hugo string, mountCommand []string,
 		}
 	}
 	return nil
+}
+
+func pathsOverlap(a, b string) bool {
+	for _, pair := range [][2]string{{a, b}, {b, a}} {
+		rel, err := filepath.Rel(pair[0], pair[1])
+		if err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Ask Hugo for its resolved mounts, then enumerate names only. Hugo's GetPage
@@ -725,6 +824,7 @@ func contentPaths(ctx context.Context, hugo, src, private, dest string, args []s
 	decoder := json.NewDecoder(bytes.NewReader(output.data))
 	names := map[string]bool{}
 	physicalNames := map[string]string{}
+	var contentRoots, staticRoots []string
 	for {
 		var module struct {
 			Dir    string                            `json:"dir"`
@@ -747,13 +847,28 @@ func contentPaths(ctx context.Context, hugo, src, private, dest string, args []s
 			} else if !errors.Is(err, os.ErrNotExist) {
 				return nil, errors.New("cannot resolve Hugo source mount")
 			}
-			for _, pair := range [][2]string{{root, dest}, {dest, root}} {
-				rel, err := filepath.Rel(pair[0], pair[1])
-				if err == nil && (rel == "." || filepath.IsLocal(rel)) {
-					return nil, errors.New("destination overlaps a Hugo source mount")
+			if pathsOverlap(root, dest) {
+				return nil, errors.New("destination overlaps a Hugo source mount")
+			}
+			content := mount.Target == "content" || strings.HasPrefix(mount.Target, "content/")
+			static := mount.Target == "static" || strings.HasPrefix(mount.Target, "static/")
+			if content || static {
+				other := contentRoots
+				if content {
+					other = staticRoots
+				}
+				for _, previous := range other {
+					if pathsOverlap(root, previous) {
+						return nil, errors.New("content and static mounts overlap; use separate source directories")
+					}
+				}
+				if content {
+					contentRoots = append(contentRoots, root)
+				} else {
+					staticRoots = append(staticRoots, root)
 				}
 			}
-			if mount.Target != "content" && !strings.HasPrefix(mount.Target, "content/") {
+			if !content {
 				continue
 			}
 			if original != root {
@@ -802,7 +917,7 @@ func contentPaths(ctx context.Context, hugo, src, private, dest string, args []s
 	return paths, nil
 }
 
-func checkDestination(src, dest string) error {
+func checkDestination(dest string) error {
 	info, err := os.Lstat(dest)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -817,11 +932,11 @@ func checkDestination(src, dest string) error {
 	if err != nil {
 		return errors.New("cannot inspect destination contents")
 	}
-	if len(entries) > 0 && dest != filepath.Join(src, "public") {
+	if len(entries) > 0 {
 		marker := filepath.Join(dest, ".oink-encrypted-output")
 		info, err := os.Lstat(marker)
 		if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(publicationMarker)) {
-			return errors.New("choose a new or empty destination; refusing to replace an unmarked directory outside source/public")
+			return errors.New("destination is non-empty and unmarked; move existing output aside or choose a new empty destination before the first encrypted build")
 		}
 		data, err := os.ReadFile(marker)
 		if err != nil || string(data) != publicationMarker {
@@ -882,7 +997,7 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 			}
 		}
 	}
-	if err := checkDestination(src, dest); err != nil {
+	if err := checkDestination(dest); err != nil {
 		return err
 	}
 	private, err := os.MkdirTemp(filepath.Dir(dest), ".oink-encrypted-")
@@ -997,7 +1112,7 @@ func build(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	// A different local writer may have changed an initially empty destination
 	// during rendering. Reapply the same ownership/type rules before replacing it.
-	if err := checkDestination(src, dest); err != nil {
+	if err := checkDestination(dest); err != nil {
 		return err
 	}
 	hadPrevious := false

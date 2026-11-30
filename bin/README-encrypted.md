@@ -48,7 +48,10 @@ artifact of the repository's **Encrypted articles** workflow, verify it against
 put it on your PATH. On Linux/macOS run `chmod +x oink-encrypt` after unpacking.
 The workflow builds Linux, macOS and Windows binaries for
 amd64 and arm64. Download a build from a commit you trust. End users do not need
-Go, Node.js or Python. Maintainers can build the same standard-library-only tool:
+Go, Node.js or Python. GitHub requires sign-in to download these artifacts, and
+the workflow retains them for 14 days. This is the current development
+distribution channel, not a permanent release download. Maintainers can build
+the same standard-library-only tool:
 
 ```sh
 go build -trimpath -o /tmp/oink-encrypt bin/oink-encrypt.go
@@ -93,8 +96,10 @@ must vendor those public assets first.
 
 Output and caches live in a private `.oink-encrypted-*` staging directory until
 all checks succeed. Failures and ordinary interruption preserve the previous
-publish directory. A nonempty custom destination must carry a valid helper
-output marker; only this site's default `public/` has a migration exception.
+publish directory. Every nonempty destination, including this site's default
+`public/`, must carry a valid helper output marker. For the first helper build,
+choose an empty destination or move existing output to a separate backup first.
+Keep hand-maintained files such as `CNAME` in `static/` so Hugo regenerates them.
 The destination is checked again immediately before replacement.
 Hugo diagnostics can quote source text, so the helper keeps
 raw diagnostics in memory and prints only safe errors. A forced process kill can
@@ -116,6 +121,9 @@ disabled, an unsupported browser or damaged ciphertext, the body remains locked.
 
 Markdown, syntax highlighting, mathematical formulas, tables, callouts and Tabs
 continue to work after unlocking. Each Duo View pane unlocks independently.
+Home and Landing pages do not support encryption; protected content must use
+an article layout instead. Declaring protection on either page fails the build
+and suppresses its section data in partial outputs.
 The initial version omits the protected table of contents, including after
 unlocking. Print, RSS, Markdown, full-text bundles and search contain only public
 metadata/a link, never an alternative plaintext body.
@@ -137,6 +145,12 @@ redirects still work for readers, but links to them from protected bodies are
 conservatively rejected as separate files. Real rendered HTML pages, including
 Print outputs, remain valid link targets. Multi-host languages use their own
 publication roots when checking attachments.
+Ordinary links to external web pages are allowed regardless of their path
+suffix. The destination controls their content and protection; the helper does
+not fetch or audit external pages. Embedded media and explicit downloads remain
+unsupported.
+Raw HTML with malformed attributes or ambiguous character references is
+rejected; escape literal ampersands as `&amp;` and terminate character references.
 In encrypted sites, put page build options at the top level. Nested
 `params.build` / `params._build` are rejected because they can mask Hugo's
 effective render policy.
@@ -154,8 +168,8 @@ helper refuses that ambiguity rather than reproducing Hugo's cascade matcher.
 YAML, TOML and JSON front matter are supported; Org-style `#+` front matter is
 rejected rather than treated as an unprotected page. Hugo's resolved content
 types and suffixes also govern the source-policy scan, including custom suffixes.
-In encrypted sites, `include` cannot copy unresolved page sources with a
-front-matter header. Hugo's native content suffixes identify those sources,
+In encrypted sites, `include` cannot copy unresolved page sources, even without
+front matter. Hugo's native content suffixes identify those sources,
 including custom suffixes. Verified public non-page JSON snippets remain usable
 in encrypted sites too. Ordinary sites may also include verified public
 YAML/TOML/JSON sources, including empty passwords and message-only metadata.
@@ -167,6 +181,11 @@ encrypted. Put private reusable snippets under assets and include them there.
 Mounting one physical
 source file at multiple logical content paths is also rejected; use distinct
 source files when different paths are required.
+Content sources must not overlap static mounts, which could otherwise publish
+the raw Markdown and its password. Split those directories before building.
+Source-policy inspection also includes files excluded by `ignoreFiles` or mount
+filters. Keep unfinished notes outside content roots; these filters are not a
+protection boundary.
 An explicitly supplied `translationKey` must be a string; quote numeric-looking
 keys so native and raw-source policy identity cannot differ.
 Use Hugo's `disableLanguages` list to disable a language. The helper temporarily
@@ -206,7 +225,8 @@ Once a reader unlocks an article, they can copy or share its contents.
 
 从 **Encrypted articles** 工作流的 **oink-encrypt-binaries** Artifact 下载对应
 系统/架构的独立程序，核对 `SHA256SUMS`，改名并放入 PATH；最终用户无需安装 Go、
-Node.js 或 Python。生产构建只需：
+Node.js 或 Python。下载 Artifact 需要登录 GitHub，产物保留 14 天；这是当前开发版
+分发方式，并非永久 Release 下载。维护者也可按上面的命令从源码编译。生产构建只需：
 
 ```sh
 oink-encrypt --source . --destination public -- --minify --environment production
@@ -221,7 +241,7 @@ oink-encrypt --source . --destination public -- --minify --environment productio
 重写 Hugo 的级联匹配逻辑。
 支持 YAML、TOML、JSON Front Matter；Org 风格的 `#+` 头部会明确报错。
 源码策略扫描使用 Hugo 解析后的内容类型和扩展名，也支持自定义后缀。
-加密站点的 `include` 不允许复制带 Front Matter 且未解析的页面源文件，页面后缀
+加密站点的 `include` 不允许复制未解析的页面源文件，包括没有 Front Matter 的文件；页面后缀
 使用 Hugo 原生配置判定，也包括自定义后缀。已确认公开的非页面 JSON 片段在加密
 站点中仍可引用。普通站点也可引用已确认公开的 YAML/TOML/JSON 源文件，包括空密码
 或仅有 message 的元数据；显式要求保护或无法验证的头部仍会被拒绝。可复用代码和
@@ -229,6 +249,9 @@ JSON 片段也可放在 assets 或页面资源中。
 受保护文章不能直接 include 内容目录中未解析为页面的原始文件，因为 Hugo 可能把
 该文件另行明文发布。私有的可复用片段请放在 assets 中再引用。
 同一物理源文件不能挂载到多个逻辑内容路径，避免译文保护状态因别名丢失。
+content 源路径不得与 static 挂载重叠，否则 Hugo 可能原样发布 Markdown 和密码；
+请先拆分目录。源码策略检查也包括 `ignoreFiles` 或 mount 过滤器排除的文件；未完成
+的笔记请放在内容根目录之外，不能把这些过滤器当作保护边界。
 显式 `translationKey` 须为字符串，数字样式的键请加引号。
 停用语言请使用 Hugo 原生 `disableLanguages` 列表；工具仅在元数据检查时纳入这些
 源码，实际发布仍保持语言停用。暂不支持语言条目自身的 `disabled: true` 写法。
@@ -243,7 +266,9 @@ PBKDF2-HMAC-SHA256（60 万次）与 AES-256-GCM；每次加密独立生成安�
 `.oink-encrypted-*` 私有暂存目录。强制结束进程可能留下暂存目录。直接运行 Hugo
 不是加密部署方式，任何失败构建留下的不完整输出都不能发布。
 直接运行 Hugo 即使失败，也可能已复制资源文件；应只部署工具成功生成的最终目录。
-自定义非空目标目录须有有效的工具产物标记；仅当前站点默认的 `public/` 允许首次迁移。
+所有非空目标目录（包括默认 `public/`）都须有有效的工具产物标记。首次使用工具时，
+请选择空目录，或先将原有产物移到单独的备份位置。手工维护的 `CNAME` 等文件请放在
+`static/` 中，由 Hugo 重新生成。
 替换前会再次核验目标目录。不支持 `renderSegments` 局部构建，避免把实际跳过的页面
 误判为已生成的 HTML 而放行同路径静态附件。
 
@@ -253,7 +278,9 @@ PBKDF2-HMAC-SHA256（60 万次）与 AES-256-GCM；每次加密独立生成安�
 及 Web Crypto；禁用 JS、浏览器不支持或密文损坏时不会显示正文。
 
 普通 Markdown、代码高亮/复制、数学公式、表格、提示块和 Tabs 解锁后可用；双语并排
-两侧独立输入密码。首版不显示加密文章目录，包括解锁后。RSS、搜索、Markdown、Print、
+两侧独立输入密码。首页与 Landing 布局不支持加密，私有内容请使用文章布局；在这些
+页面声明保护会使构建失败，并在不完整输出中抑制 section 数据。
+首版不显示加密文章目录，包括解锁后。RSS、搜索、Markdown、Print、
 llms 等输出只保留公开信息/链接。翻译默认共用隐藏状态及密码，缺省值继承，冲突配置
 失败，不支持同一文章各语言设置不同密码。Hidden 与 Encrypted 独立，可组合使用。
 
@@ -266,6 +293,10 @@ Swagger、Mermaid、Markmap、PlantUML、地图、ECharts、Infographic、Asciin
 加密正文中的站内链接请使用页面的规范 URL；现有 alias 仍可让读者跳转，但正文指向
 alias 文件的链接会被保守拒绝。真正渲染的 HTML/Print 页面可正常链接，多主机语言按
 各自发布根目录检查附件。
+普通外部网页链接不按路径后缀判断附件；目标内容及其保护由外部站点负责，工具不会
+联网检查。嵌入媒体和显式下载仍不支持。
+原始 HTML 的畸形属性或歧义字符引用会被拒绝；字面量 `&` 请写成 `&amp;`，字符引用
+须完整结束。
 加密站点的页面构建选项须写在 Front Matter 顶层；嵌套的 `params.build` / `params._build`
 会被拒绝，避免它们掩盖 Hugo 实际采用的渲染策略。
 

@@ -69,15 +69,15 @@
     {{- if and (not $resolved) (partial "encrypted/enabled.html" .Page) }}{{ $blocked = true }}{{ end -}}
     {{- if not $blocked -}}
       {{- $content = os.ReadFile $path -}}
-      {{- $header := strings.TrimSpace (strings.TrimPrefix "\ufeff" $content) -}}
-      {{- if and (not $resolved) (findRE `^(---|\+\+\+|\{|#\+)` $header) -}}
+      {{- if not $resolved -}}
         {{- $build := partialCached "encrypted/build-context.html" .Page .Page.Site.BaseURL .Page.Language.Lang -}}
         {{- $sourcePath := $path -}}
         {{- range $build.catalog.files -}}
           {{- if eq (replace .filename "\\" "/") $filename }}{{ $sourcePath = .path }}{{ break }}{{ end -}}
         {{- end -}}
         {{- $blocked = or $build.blocked (and $build.configured (partial "encrypted/is-page-source.html" (dict "path" $sourcePath "suffixes" $build.catalog.suffixes))) -}}
-        {{- if not $blocked -}}
+        {{- $header := strings.TrimSpace (strings.TrimPrefix "\ufeff" $content) -}}
+        {{- if and (not $blocked) (findRE `^(---|\+\+\+|#\+|\{\s*["}])` $header) -}}
           {{- /* Public non-page snippets remain usable in encrypted sites too.
                Reuse the decoder so protection directives are never copied. */ -}}
           {{- $source := partial "encrypted/source-params.html" (dict "content" $content) -}}

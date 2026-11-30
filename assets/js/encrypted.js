@@ -97,6 +97,7 @@
     const input = root.querySelector('[data-td-encrypted-password]');
     const button = root.querySelector('[data-td-encrypted-submit]');
     const status = root.querySelector('[data-td-encrypted-status]');
+    const countdown = root.querySelector('[data-td-encrypted-countdown]');
     const body = root.querySelector('[data-td-encrypted-body]');
     const source = root.querySelector('[data-td-encrypted-payload]');
     const labels = JSON.parse(root.querySelector('[data-td-encrypted-labels]').textContent);
@@ -130,11 +131,9 @@
       win.clearTimeout(timer);
       const remaining = Math.max(0, Math.ceil((deadline - now()) / 1000));
       button.disabled = remaining > 0 || pending;
+      countdown.textContent = remaining ? ' ' + label('wait').replace('{seconds}', String(remaining)) : '';
       if (remaining) {
-        status.textContent = label('error') + ' ' + label('wait').replace('{seconds}', String(remaining));
         timer = win.setTimeout(tick, Math.min(1000, Math.max(1, deadline - now())));
-      } else {
-        status.textContent = label('error');
       }
     }
 
@@ -146,6 +145,7 @@
       input.removeAttribute('aria-invalid');
       form.setAttribute('aria-busy', 'true');
       status.textContent = label('working');
+      countdown.textContent = '';
       // Copy once and clear the control before the asynchronous KDF starts.
       const operation = decrypt(payload, input.value, win.crypto);
       input.value = '';
@@ -158,8 +158,9 @@
         failures = Math.min(failures + 1, 32);
         deadline = now() + waitSeconds(failures) * 1000;
         input.setAttribute('aria-invalid', 'true');
-        input.focus({ preventScroll: true });
+        status.textContent = label('error');
         tick();
+        input.focus({ preventScroll: true });
         return;
       }
       opened = true;
@@ -176,7 +177,7 @@
       source.remove();
       payload = null;
       root.setAttribute('data-td-encrypted-open', '');
-      status.classList.add('visually-hidden');
+      root.querySelector('[data-td-encrypted-feedback]').classList.add('visually-hidden');
       status.textContent = label('opened');
       body.focus({ preventScroll: true });
       await loadDeferredScripts(doc);

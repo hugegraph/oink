@@ -13,8 +13,11 @@
     </div>
     <noscript><p>{{ T "ui_encrypted_unavailable" }}</p></noscript>
   </form>
-  <p class="td-encrypted__status" id="{{ $id }}-status" role="status" aria-live="polite" aria-atomic="true" data-td-encrypted-status></p>
-  <div hidden tabindex="-1" data-td-encrypted-body></div>
+  <p class="td-encrypted__status" id="{{ $id }}-status" data-td-encrypted-feedback>
+    <span role="status" aria-live="polite" aria-atomic="true" data-td-encrypted-status></span>
+    <span role="timer" aria-live="off" data-td-encrypted-countdown></span>
+  </p>
+  <div class="td-content" hidden tabindex="-1" data-td-encrypted-body></div>
   <script type="application/json" data-td-encrypted-labels>{{ dict
     "working" (T "ui_encrypted_working") "error" (T "ui_encrypted_error")
     "wait" (T "ui_encrypted_wait") "unavailable" (T "ui_encrypted_unavailable")

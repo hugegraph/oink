@@ -9,6 +9,10 @@
   {{- errorf "encrypted site: set params.encrypted to true and build with oink-encrypt" -}}
   {{- $valid = false -}}
 {{- end -}}
+{{- if or .IsHome (eq .Layout "landing") -}}
+  {{- errorf "encrypted page %s: home and Landing layouts are unsupported; use an article layout" .Path -}}
+  {{- $valid = false -}}
+{{- end -}}
 {{- if .Resources -}}
   {{- errorf "encrypted page %s: remove page resources; body encryption does not protect attachments" .Path -}}
   {{- $valid = false -}}

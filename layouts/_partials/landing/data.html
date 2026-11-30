@@ -2,6 +2,10 @@
      inline sections array or name data/landing/<key>.yaml (or the localized
      data/landing/<key>/<lang>.yaml form), never both. */ -}}
 {{- $page := . -}}
+{{- if partial "encrypted/enabled.html" $page -}}
+  {{- $valid := partialCached "encrypted/check.html" $page $page.Site.BaseURL $page.Language.Lang $page.Path -}}
+  {{- return (dict "sections" slice) -}}
+{{- end -}}
 {{- $position := $page.Path | default $page.RelPermalink -}}
 {{- $hasInline := isset $page.Params "sections" -}}
 {{- $key := strings.TrimSpace (printf "%v" ($page.Params.landing | default "")) -}}

@@ -265,6 +265,8 @@ def main() -> None:
 
 PRIVATE_BODY_7d57b8a1_{lang} 世界 🔐
 
+### PRIVATE_HEADING_7d57b8a1_detail_{lang}
+
 ```go
 fmt.Println("PRIVATE_CODE_7d57b8a1")
 ```
@@ -276,13 +278,19 @@ $$ E = mc^2 $$
 
 [Public article](/blog/plain/)
 [Home](/)
+[Source page](https://github.com/hugegraph/oink/blob/main/README.md)
+[External page](https://public.example.net/public.php)
 """
                 article(site / f"content/{name}/index.{lang}.md", params, body)
         # Force the independently published search-body file, not only the index.
         article(site / "content/blog/large.md", {"title": "Large public article"},
                 "public search body " * 125000)
+        write(site / "content/blog/snippet.txt", '{{< callout >}}PUBLIC_CONTENT_SNIPPET{{< /callout >}}')
+        article(site / "content/blog/include.md", {"title": "Public include"},
+                '{{< include file="/blog/snippet.txt" code=true >}}')
         result = build(site)
         assert result.returncode == 0, result.stdout + result.stderr
+        assert "PUBLIC_CONTENT_SNIPPET" in (site / "public/blog/include/index.html").read_text()
         write(site / "build.log", result.stdout + result.stderr)
         public = site / "public"
         assert list(public.glob("offline-search-body.*.json")), "split search body was not exercised"
@@ -344,7 +352,11 @@ $$ E = mc^2 $$
         write(ordinary / "hugo.json", json.dumps(config))
         for name, params in (("plain", {}), ("empty", {"password": ""}), ("message", {"message": "Hint"})):
             article(ordinary / f"content/blog/{name}.md", {"title": name, **params}, "Ordinary public body")
+        write(ordinary / "content/blog/snippet.txt", '{ function example() { return "PUBLIC_CONTENT_SNIPPET"; } }')
+        article(ordinary / "content/blog/include.md", {"title": "Public include"},
+                '{{< include file="/blog/snippet.txt" code=true >}}')
         assert build(ordinary, native=True).returncode == 0
+        assert "PUBLIC_CONTENT_SNIPPET" in (ordinary / "public/blog/include/index.html").read_text()
         print("PASS: ordinary Hugo builds plain, empty-password and message-only articles")
 
         check_excluded_translations(root, build)
@@ -365,6 +377,25 @@ $$ E = mc^2 $$
             assert PAYLOAD.search((multihost / f"public/{lang}/blog/private/index.html").read_text())
         scan_tree(multihost / "public")
         print("PASS: multihost pages inherit protection and retain home/public-page links")
+
+        for prefix in ("/", "/sub/"):
+            relative = root / ("relative-root" if prefix == "/" else "relative-prefix")
+            config = configuration(relative)
+            config["baseURL"] = prefix
+            write(relative / "hugo.json", json.dumps(config))
+            article(relative / "content/blog/public.md", {"title": "Public page"}, "Public body")
+            article(relative / "content/blog/private.md", {"title": "Private", "password": PASSWORD},
+                    "PRIVATE_BODY_7d57b8a1\n[Public page](../public/)\n[Home](" + prefix + ")")
+            assert build(relative).returncode == 0, f"hostless baseURL was rejected: {prefix}"
+            assert PAYLOAD.search((relative / "public/blog/private/index.html").read_text())
+            scan_tree(relative / "public")
+            article(relative / "content/blog/private.md", {"title": "Private", "password": PASSWORD},
+                    "PRIVATE_BODY_7d57b8a1\n[Private attachment](" + prefix + "private.pdf)")
+            write(relative / "static/private.pdf", "PRIVATE_ATTACHMENT_7d57b8a1")
+            before = digest(relative / "public")
+            assert build(relative).returncode != 0, "hostless site bypassed attachment validation"
+            assert digest(relative / "public") == before
+        print("PASS: hostless root/subpath deployments keep public links and reject attachments")
 
         failures = {
             "missing-secret": ({"password_env": "OINK_TEST_MISSING"}, "", {}),
@@ -397,6 +428,29 @@ $$ E = mc^2 $$
             "protected-text-include": ({"password": PASSWORD}, '{{< include file="/blog/snippet.txt" code=true >}}', {"content/blog/snippet.txt": "attachment"}),
             "encryption-service-denied": ({"password": PASSWORD}, "", {}),
             "render-error": ({"password": PASSWORD}, '{{< unavailable_shortcode >}}', {}),
+            "protected-landing": ({"password": PASSWORD, "layout": "landing", "sections": [
+                {"type": "markdown", "body": "PRIVATE_BODY_7d57b8a1"}]}, "", {}),
+            "protected-home": ({"password": PASSWORD}, "", {}),
+            "headerless-disabled-include": ({"password": PASSWORD, "draft": True}, "", {
+                "content/blog/private/index.zh.md": "PRIVATE_BODY_7d57b8a1"}),
+            "content-static-overlap": ({"password": PASSWORD}, "", {}),
+            "content-static-file-overlap": ({"password": PASSWORD}, "", {}),
+            "unmarked-default-public": ({"password": PASSWORD}, "", {
+                "public/CNAME": "example.test", "public/.git": "gitdir: ../synthetic-git-worktree"}),
+            "unquoted-apostrophe-link": ({"password": PASSWORD},
+                '<span title=it\'s><a href="/private.html">Report</a><span title=\'end\'>End</span>',
+                {"static/private.html": "PRIVATE_ATTACHMENT_7d57b8a1"}),
+            "area-file-link": ({"password": PASSWORD}, '<map><area href="/private.html"></map>',
+                {"static/private.html": "PRIVATE_ATTACHMENT_7d57b8a1"}),
+            "ambiguous-entity-file-link": ({"password": PASSWORD}, '<a href="/probe&notit;.html">Private report</a>',
+                {"static/probe&notit;.html": "PRIVATE_ATTACHMENT_7d57b8a1"}),
+            "missing-pdf": ({"password": PASSWORD}, '[Private attachment](/missing.pdf)', {}),
+            "local-pdf": ({"password": PASSWORD}, '[Private attachment](/private.pdf)',
+                {"static/private.pdf": "attachment"}),
+            "external-image": ({"password": PASSWORD}, '<img src="https://other.example/private.png">', {}),
+            "external-download": ({"password": PASSWORD}, '<a href="https://other.example/file" download>File</a>', {}),
+            "cross-host-pdf": ({"password": PASSWORD}, '[Private attachment](https://en.example.org/private.pdf)',
+                {"static/private.pdf": "attachment"}),
         }
         for name, (params, body, resources) in failures.items():
             failed = root / name
@@ -413,6 +467,23 @@ $$ E = mc^2 $$
                 for lang in ("en", "zh"):
                     config["languages"][lang]["baseURL"] = f"https://{lang}.example.org/"
                 source = failed / "content/blog/private/index.zh.md"
+            if name == "cross-host-pdf":
+                for lang in ("en", "zh"):
+                    config["languages"][lang]["baseURL"] = f"https://{lang}.example.org/"
+                source = failed / "content/blog/private/index.zh.md"
+            if name in {"content-static-overlap", "content-static-file-overlap"}:
+                raw_source = "content" if name == "content-static-overlap" else "content/blog/private/index.en.md"
+                raw_target = "static/source" if name == "content-static-overlap" else "static/source.md"
+                config["module"] = {"mounts": [{"source": "content", "target": "content"},
+                    {"source": raw_source, "target": raw_target}]}
+            if name == "protected-home":
+                source = failed / "content/_index.en.md"
+                write(failed / "data/home.json", json.dumps({"sections": [
+                    {"type": "markdown", "body": "PRIVATE_BODY_7d57b8a1"}]}))
+            if name == "headerless-disabled-include":
+                config["disableLanguages"] = ["zh"]
+                article(failed / "content/blog/public.md", {"title": "Public include"},
+                        '{{< include file="/blog/private/index.zh.md" code=true >}}')
             if name == "render-segments":
                 config["renderSegments"] = ["private"]
                 config["segments"] = {"private": {"includes": [
@@ -452,12 +523,14 @@ $$ E = mc^2 $$
             for relative, content in resources.items():
                 write(failed / relative, "PRIVATE_ATTACHMENT_7d57b8a1" if content == "attachment" else content)
             write(failed / "public/previous.txt", "Previously published safe content")
+            if name != "unmarked-default-public":
+                write(failed / "public/.oink-encrypted-output", "oink-encrypt v1\n")
             before = digest(failed / "public")
             result = build(failed)
             assert result.returncode != 0, f"unsafe build succeeded: {name}"
             assert digest(failed / "public") == before, f"failed build changed public/: {name}"
             scan_tree(failed / "public")
-            if name == "global-guard-conflict":
+            if name in {"global-guard-conflict", "protected-home", "protected-landing", "headerless-disabled-include"}:
                 native_output = failed / "public-native"
                 assert build(failed, native=True, destination=native_output).returncode != 0
                 scan_tree(native_output)
@@ -484,6 +557,7 @@ $$ E = mc^2 $$
                 article(interrupted / f"content/blog/private-{index}.md",
                         {"title": f"Private {index}", "password": PASSWORD}, "PRIVATE_BODY_7d57b8a1")
             write(interrupted / "public/previous.txt", "Previously published safe content")
+            write(interrupted / "public/.oink-encrypted-output", "oink-encrypt v1\n")
             before = digest(interrupted / "public")
             process = subprocess.Popen(command(interrupted), env=environment, cwd=ROOT,
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

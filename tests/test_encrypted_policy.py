@@ -35,6 +35,8 @@ class EncryptedPolicy(unittest.TestCase):
             "layouts/_partials/encrypted/preflight.html",
             "layouts/_partials/encrypted/check.html",
             "layouts/_partials/encrypted/has-policy.html",
+            "layouts/_partials/landing/data.html",
+            "layouts/_partials/landing/home-data.html",
             "layouts/_partials/content/shortcode-params.html",
             "layouts/_shortcodes/include.html",
         ):
@@ -389,6 +391,20 @@ class EncryptedPolicy(unittest.TestCase):
         self.assertIn(MARKER, (self.site / "public/blog/a/index.html").read_text())
         self.assertEqual(self.metadata_requests, 0)
 
+    def test_protected_landing_and_home_data_fail_without_rendering_sections(self):
+        for home in (False, True):
+            with self.subTest(home=home):
+                if home:
+                    self.page("_index.md", "password: demo")
+                    self.write("data/home.json", json.dumps({"sections": [{"type": "markdown", "body": MARKER}]}))
+                    self.write("layouts/home.html", '{{ partial "landing/home-data.html" . | jsonify }}')
+                else:
+                    self.page("blog/a.md", "password: demo\nlayout: landing\nsections: [{type: markdown, body: " + MARKER + "}]")
+                    self.write("layouts/home.html", '{{ with site.GetPage "/blog/a" }}{{ partial "landing/data.html" . | jsonify }}{{ end }}')
+                self.assertIn("home and Landing layouts are unsupported", self.build(False))
+                for output in (self.site / "public").rglob("*.html"):
+                    self.assertNotIn(MARKER, output.read_text())
+
     def test_preflight_rejects_nested_build_policy_shadow(self):
         self.write("layouts/home.html", '{{ partialCached "encrypted/preflight.html" . "preflight" }}HOME')
         for name in ("build", "_build"):
@@ -457,6 +473,21 @@ class EncryptedPolicy(unittest.TestCase):
                 self.assertIn("protected or unpublished page sources cannot be included", self.build(False))
                 (self.site / ("content/blog/target." + extension)).unlink()
 
+    def test_include_rejects_headerless_disabled_page_sources(self):
+        with (self.site / "hugo.yaml").open("a") as config:
+            config.write("disableLanguages: [zh]\n")
+        self.page("blog/target.en.md", "draft: true\npassword: demo")
+        for extension in ("md", "privmd"):
+            with self.subTest(extension=extension):
+                if extension == "privmd":
+                    self.custom_content_suffix()
+                self.include_home("/blog/target.zh." + extension)
+                self.write("content/blog/target.zh." + extension, MARKER)
+                self.assertIn("protected or unpublished page sources cannot be included", self.build(False))
+                for output in (self.site / "public").rglob("*.html"):
+                    self.assertNotIn(MARKER, output.read_text())
+                (self.site / ("content/blog/target.zh." + extension)).unlink()
+
     def test_include_rejects_native_frontmatter_opening_forms(self):
         self.include_home("/blog/target.md")
         for frontmatter in ('---password: demo\ndraft: true\n---\n',
@@ -501,6 +532,20 @@ class EncryptedPolicy(unittest.TestCase):
                     self.assertIn(source, (self.site / "public/index.html").read_text())
                     self.assertEqual(self.metadata_requests, 0)
                     (self.site / ("content/blog/" + filename)).unlink()
+
+    def test_include_keeps_non_json_brace_prefixed_snippets(self):
+        config = self.site / "hugo.yaml"
+        original = config.read_text()
+        for encrypted in (False, True):
+            config.write_text(original.replace("params: {encrypted: true}",
+                                              "params: {encrypted: " + str(encrypted).lower() + "}"))
+            for source in ('{{< callout >}}public shortcode example{{< /callout >}}',
+                           '{ function example() { return "public"; } }'):
+                with self.subTest(encrypted=encrypted, source=source):
+                    self.include_home("/blog/snippet.txt")
+                    self.write("content/blog/snippet.txt", source)
+                    self.build(helper=encrypted)
+                    self.assertIn(source, (self.site / "public/index.html").read_text())
 
     def test_plain_hugo_include_rejects_invalid_and_conflicting_policies(self):
         config = self.site / "hugo.yaml"
