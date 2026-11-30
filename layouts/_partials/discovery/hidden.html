@@ -46,6 +46,12 @@
     {{- with index .Site.Taxonomies .Data.Plural -}}
       {{- with .Get $page.Data.Term }}{{ $members = .Pages }}{{ end -}}
     {{- end -}}
+  {{- else if and (eq .Kind "taxonomy") (not $members) -}}
+    {{- /* Native taxonomy collections omit list:never terms, but a listed
+         page's GetTerms still resolves them. Leave truly empty roots alone. */ -}}
+    {{- range .Site.Pages -}}
+      {{- $members = union $members (.GetTerms $page.Data.Plural) -}}
+    {{- end -}}
   {{- end -}}
   {{- /* Structural groups with only hidden children have no public entry.
        Keep truly empty authored dividers and taxonomy landings unchanged. */ -}}

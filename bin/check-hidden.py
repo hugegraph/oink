@@ -26,7 +26,8 @@ def check_discovery_edges(hugo: str, theme: Path = ROOT) -> None:
             "baseURL": "https://example.org/", "title": "Discovery edges",
             "theme": theme.name, "themesDir": str(theme.parent),
             "taxonomies": {"tag": "tags", "category": "categories",
-                           "author": "authors", "series": "series", "keyword": "keywords"},
+                           "author": "authors", "series": "series", "keyword": "keywords",
+                           "native": "native-terms", "empty": "empty-taxonomy"},
             "outputs": {"home": ["HTML", "RSS", "LLMS", "NAVJSON"],
                         "section": ["HTML", "RSS", "markdown", "print"],
                         "page": ["HTML", "markdown", "print"]},
@@ -41,9 +42,10 @@ def check_discovery_edges(hugo: str, theme: Path = ROOT) -> None:
         for section in ("blog", "docs", "book"):
             page(f"{section}/_index", {"title": section.title()},
                  '{{< book-toc depth=2 >}}' if section == "book" else "")
-        page("blog/one", {"title": "Public one", "tags": ["zulu", "side-root", "private-term", "z", "ä"],
-                          "authors": ["private-author"], "series": ["private-series"], "keywords": ["private-keyword"]})
-        page("blog/two", {"title": "Public two", "tags": ["zulu"], "series": ["private-series"]})
+        page("blog/one", {"title": "Public one", "tags": ["zulu", "side-root", "private-term", "z", "ä", "ς", "σ"],
+                          "authors": ["private-author"], "series": ["private-series"], "keywords": ["private-keyword"],
+                          "native-terms": ["internal"]})
+        page("blog/two", {"title": "Public two", "tags": ["zulu", "ς"], "series": ["private-series"]})
         page("blog/three", {"title": "Public three", "tags": ["alpha"]})
         page("docs/public", {"title": "Public docs"})
         page("docs/private", {"title": "PRIVATE_DOCS_ENTRY", "hidden": True, "tags": ["side-root"]})
@@ -55,10 +57,12 @@ def check_discovery_edges(hugo: str, theme: Path = ROOT) -> None:
         for plural, term in (("tags", "private-term"), ("authors", "private-author"),
                              ("series", "private-series"), ("keywords", "private-keyword")):
             page(f"{plural}/{term}/_index", {"title": f"PRIVATE_TERM_{plural}", "hidden": True})
-        for term, title in (("alpha", "Zulu label"), ("zulu", "Alpha label"), ("z", "Z key"), ("ä", "Umlaut key")):
+        for term, title in (("alpha", "Zulu label"), ("zulu", "Alpha label"), ("z", "Z key"), ("ä", "Umlaut key"),
+                            ("ς", "Final sigma"), ("σ", "Normal sigma")):
             page(f"tags/{term}/_index", {"title": title})
         page("tags/authored-empty/_index", {"title": "Public empty term"}, "Authored landing")
         page("categories/_index", {"title": "Public empty taxonomy"}, "Authored landing")
+        page("native-terms/internal/_index", {"title": "Unlisted term", "build": {"list": "never"}})
         page("blog/empty/_index", {"title": "Empty public archive"})
         page("blog/empty/private", {"title": "Private archive member", "hidden": True})
         page("book/group/_index", {"title": "PRIVATE_DIVIDER", "sidebar_divider": True,
@@ -89,6 +93,11 @@ def check_discovery_edges(hugo: str, theme: Path = ROOT) -> None:
         findings["public cloud preserves original taxonomy-key order"] = (
             cloud.index("/tags/alpha/") < cloud.index("/tags/zulu/")
             and cloud.index(">Z key</span>") < cloud.index(">Umlaut key</span>"))
+        cloud_terms = re.findall(
+            r'href="([^"]+)"[^>]*><span class="td-taxonomy-label">([^<]+)</span><span class="td-taxonomy-count">(\d+)</span>', cloud)
+        findings["Unicode case-fold-equivalent terms keep distinct URLs and counts"] = (
+            ("https://example.org/tags/%CF%82/", "Final sigma", "2") in cloud_terms
+            and ("https://example.org/tags/%CF%83/", "Normal sigma", "1") in cloud_terms)
         cards = re.search(r'<ul class="td-taxonomy-cards">.*?</ul>',
                           (public / "tags/index.html").read_text(), re.S).group()
         findings["taxonomy count ties preserve native term-key order"] = (
@@ -101,10 +110,13 @@ def check_discovery_edges(hugo: str, theme: Path = ROOT) -> None:
             '<meta name="robots" content="noindex, follow">' in (public / path / "index.html").read_text()
             and f"https://example.org/{path}/" not in sitemap
             for path in ("tags/native-only", "tags/false-only", "tags/zero-only", "series", "authors"))
-        findings["ordinary authored empty taxonomy landings stay public"] = all(
+        findings["native unlisted terms keep their empty taxonomy root out of discovery"] = (
+            '<meta name="robots" content="noindex, follow">' in (public / "native-terms/index.html").read_text()
+            and "https://example.org/native-terms/" not in sitemap)
+        findings["ordinary empty taxonomy landings stay public"] = all(
             '<meta name="robots" content="index, follow">' in (public / path / "index.html").read_text()
             and f"https://example.org/{path}/" in sitemap
-            for path in ("tags/authored-empty", "categories"))
+            for path in ("tags/authored-empty", "categories", "empty-taxonomy"))
         findings["native false/zero aliases and invalid string fallbacks match Hugo"] = all(
             '<meta name="robots" content="noindex, follow">' in (public / f"blog/{name}/index.html").read_text()
             for name in ("native", "false", "zero")) and all(
