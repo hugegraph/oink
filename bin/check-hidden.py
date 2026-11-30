@@ -89,6 +89,10 @@ def check_discovery_edges(hugo: str, theme: Path = ROOT) -> None:
         findings["public cloud preserves original taxonomy-key order"] = (
             cloud.index("/tags/alpha/") < cloud.index("/tags/zulu/")
             and cloud.index(">Z key</span>") < cloud.index(">Umlaut key</span>"))
+        cards = re.search(r'<ul class="td-taxonomy-cards">.*?</ul>',
+                          (public / "tags/index.html").read_text(), re.S).group()
+        findings["taxonomy count ties preserve native term-key order"] = (
+            cards.index("Alpha label") < cards.index("Z key") < cards.index("Umlaut key"))
         findings["GetTerms badges, authors, series and metadata filter hidden terms"] = all(
             term not in article + (public / "blog/index.html").read_text()
             for term in ("private-term", "private-author", "private-series", "private-keyword", "PRIVATE_TERM_"))

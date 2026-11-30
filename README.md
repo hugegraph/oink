@@ -204,7 +204,8 @@ inherit it from an applicable shared section `cascade`.
 Hidden applies to the page and its translations, not automatically to a
 section's descendants. To hide a whole subtree, use Hugo's section front
 matter `cascade: {hidden: true}`; otherwise public descendants remain eligible
-for global indexes such as search.
+for global indexes such as search. Their breadcrumbs or section paths may
+still link to the hidden parent section.
 
 Hidden controls discovery, not access: manual links and `ref`/`relref` still
 work, and a public source repository still exposes the source. Custom templates
@@ -230,7 +231,7 @@ Gallery）、分类数量、前后篇、搜索、RSS、Sitemap 和聚合 Print/M
 
 Hidden 作用于当前页面及其翻译，不自动隐藏整个栏目后代。整段隐藏请在栏目
 Front Matter 使用 Hugo 原生 `cascade: {hidden: true}`；否则未隐藏的后代仍可
-进入站内搜索等全局索引。
+进入站内搜索等全局索引，其面包屑或栏目路径仍可能链接到隐藏的父栏目。
 
 Hidden 不是访问控制：手工链接、`ref`/`relref` 仍有效，公开源码仍可读取。
 自定义自动列表模板需通过 `partial "discovery/pages.html" COLLECTION` 过滤。
