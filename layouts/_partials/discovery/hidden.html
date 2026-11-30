@@ -1,0 +1,60 @@
+{{- /* One visibility policy for every automatically discovered page. A
+     translation cannot accidentally publish an article hidden in another
+     language. Native build.list: never also opts in, without changing Hugo's
+     rendering, GetPage, resources, or explicitly authored links. */ -}}
+{{- $hidden := false -}}
+{{- $visible := false -}}
+{{- /* AllTranslations omits render:never pages. GetPage still resolves a
+     peer at the same content path, even when list:never also excludes it
+     from public collections. Inspect the current page explicitly too. */ -}}
+{{- $pages := union (slice .) .AllTranslations -}}
+{{- $page := . -}}
+{{- range hugo.Sites -}}
+  {{- with .GetPage $page.Path -}}
+    {{- if eq .TranslationKey $page.TranslationKey }}{{ $pages = union $pages (slice .) }}{{ end -}}
+  {{- end -}}
+{{- end -}}
+{{- range $pages -}}
+  {{- if isset .Params "hidden" -}}
+    {{- if ne (printf "%T" .Params.hidden) "bool" -}}
+      {{- warnf "front matter hidden must be a boolean at %s; hiding all translations" .Path -}}
+      {{- $hidden = true -}}
+    {{- else if .Params.hidden -}}
+      {{- $hidden = true -}}
+    {{- else -}}
+      {{- $visible = true -}}
+    {{- end -}}
+  {{- end -}}
+  {{- with .Params.build -}}
+    {{- /* Mirror Hugo's supported enum and legacy false/zero values.
+         Invalid uppercase enums fall back to always in Hugo itself. */ -}}
+    {{- if reflect.IsMap . -}}
+      {{- $list := .list -}}
+      {{- if or (and (eq (printf "%T" $list) "bool") (not $list)) (in (slice "never" "0") (printf "%v" $list)) }}{{ $hidden = true }}{{ end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if and $hidden $visible -}}
+  {{- warnf "conflicting hidden states at %s; hiding all translations" .Path -}}
+{{- end -}}
+{{- $group := and .IsSection (or (.Params.sidebar_divider | default false) (not .RelPermalink)) -}}
+{{- if or $group (in (slice "term" "taxonomy") .Kind) -}}
+  {{- $members := .Pages -}}
+  {{- if eq .Kind "term" -}}
+    {{- /* Native WeightedPages retains list:never members omitted by
+         term.Pages. A genuinely empty authored landing remains public. */ -}}
+    {{- with index .Site.Taxonomies .Data.Plural -}}
+      {{- with .Get $page.Data.Term }}{{ $members = .Pages }}{{ end -}}
+    {{- end -}}
+  {{- else if and (eq .Kind "taxonomy") (not $members) -}}
+    {{- /* Native taxonomy collections omit list:never terms, but a listed
+         page's GetTerms still resolves them. Leave truly empty roots alone. */ -}}
+    {{- range .Site.Pages -}}
+      {{- $members = union $members (.GetTerms $page.Data.Plural) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- /* Structural groups with only hidden children have no public entry.
+       Keep truly empty authored dividers and taxonomy landings unchanged. */ -}}
+  {{- if and $members (not (partial "discovery/pages.html" $members)) }}{{ $hidden = true }}{{ end -}}
+{{- end -}}
+{{- return $hidden -}}

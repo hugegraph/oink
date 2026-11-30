@@ -2,7 +2,7 @@
        reading chain. Link-only placeholders and divider rows stay in the
        sidebar information architecture but must never become pager targets. */ -}}
 {{- $page := . -}}
-{{- $enabled := not ($page.Params.toc_hide | default false) -}}
+{{- $enabled := not (or ($page.Params.toc_hide | default false) (partialCached "discovery/hidden.html" $page $page.Site.BaseURL $page.Language.Lang $page.Path)) -}}
 {{- if or
       (not $page.RelPermalink)
       ($page.Params.sidebar_divider | default false)

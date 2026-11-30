@@ -18,12 +18,14 @@
 
 - [Home page]( {{- $homeMarkdownURL -}} )
 {{ with .Site.GetPage "/AGENTS.md" -}}
+  {{ if not (partialCached "discovery/hidden.html" . .Site.BaseURL .Language.Lang .Path) -}}
   {{ with .Permalink -}}
     {{ $url := . -}}
     {{ if hasSuffix $url "/" -}}
       {{ $url = printf "%sindex.md" $url -}}
     {{ end -}}
     - [AGENTS.md]( {{- $url -}} ) {{- "\n" -}}
+  {{- end -}}
   {{- end -}}
 {{ end -}}
 {{ with .Site.Home.OutputFormats.Get "navjson" -}}
@@ -73,22 +75,25 @@ that agent-docs tooling applies to llms.txt entries. */ -}}
 page is listed, not only the sections, because an index that stops at the
 section level tells an agent nothing about what the site actually documents. */ -}}
 {{ with .Site.GetPage (printf "/%s" $config.docsSection) -}}
-  {{ $pages := .RegularPagesRecursive -}}
-  {{ if or $pages .Sections -}}
+  {{ if not (partialCached "discovery/hidden.html" . .Site.BaseURL .Language.Lang .Path) -}}
+  {{ $pages := partial "discovery/pages.html" .RegularPages -}}
+  {{ $sections := partial "discovery/pages.html" .Sections -}}
+  {{ if or $pages $sections -}}
     {{ "\n" -}}
 
     ## Documentation index
 
     {{- "\n\n" -}}
-    {{ range .Sections -}}
+    {{ range $sections -}}
       {{ template "llms-entry" (dict "page" . "depth" 0) -}}
-      {{ range .RegularPagesRecursive -}}
+      {{ range partial "discovery/pages.html" .RegularPagesRecursive -}}
         {{ template "llms-entry" (dict "page" . "depth" 1) -}}
       {{ end -}}
     {{ end -}}
-    {{ range .RegularPages -}}
+    {{ range $pages -}}
       {{ template "llms-entry" (dict "page" . "depth" 0) -}}
     {{ end -}}
+  {{ end -}}
   {{ end -}}
 {{ end -}}
 
@@ -98,7 +103,7 @@ section level tells an agent nothing about what the site actually documents. */ 
 opted into the LLMSFULL bundle in this language. Sites without bundles emit
 nothing here. */ -}}
 {{ $bundleLines := slice -}}
-{{ range $section := .Site.Home.Sections -}}
+{{ range $section := partial "discovery/pages.html" .Site.Home.Sections -}}
   {{ with $section.OutputFormats.Get "llmsfull" -}}
     {{ $label := replace (replace (replace ($section.LinkTitle | default $section.Title | strings.TrimSpace | replaceRE `\s+` " ") "\\" "\\\\") "[" "\\[") "]" "\\]" -}}
     {{ $bundleLines = $bundleLines | append (printf "- [%s](%s)"

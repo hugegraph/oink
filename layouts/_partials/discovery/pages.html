@@ -1,0 +1,10 @@
+{{- /* Filter at collection boundaries. complement preserves Hugo's Pages
+     type and ordering, including an empty collection, so native sorting,
+     grouping and pagination remain available to every caller. */ -}}
+{{- $excluded := slice -}}
+{{- range . -}}
+  {{- if partialCached "discovery/hidden.html" . .Site.BaseURL .Language.Lang .Path -}}
+    {{- $excluded = $excluded | append . -}}
+  {{- end -}}
+{{- end -}}
+{{- return (complement $excluded .) -}}

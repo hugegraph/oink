@@ -6,12 +6,13 @@
      carries a description or a newest page: a term has nothing to say that
      its page count and title do not, and the extra line only blurred the
      grid. */ -}}
+{{- $page := . -}}
 {{- $plural := .Data.Plural -}}
 {{- $isAuthors := eq $plural "authors" -}}
 {{- $icon := partial "taxonomy-icon.html" (dict "page" . "plural" $plural "kind" "term") -}}
 {{- with index .Site.Taxonomies $plural -}}
 <ul class="td-taxonomy-cards">
-  {{- range .ByCount }}
+  {{- range partialCached "discovery/taxonomy.html" . $page.Site.BaseURL $page.Language.Lang $plural }}
   {{- $term := .Page -}}
   {{- $count := .Count -}}
   <li class="td-taxonomy-cards__item">

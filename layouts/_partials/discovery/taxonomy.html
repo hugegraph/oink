@@ -1,0 +1,11 @@
+{{- /* Taxonomy membership and counts must use the same visible pages as the
+     term itself. Drop terms whose only members are hidden, keeping native
+     term-key order for equal filtered counts. */ -}}
+{{- $terms := slice -}}
+{{- range $term, $_ := . -}}
+  {{- $pages := partial "discovery/pages.html" .Pages -}}
+  {{- if and $pages (not (partialCached "discovery/hidden.html" .Page .Page.Site.BaseURL .Page.Language.Lang .Page.Path)) -}}
+    {{- $terms = $terms | append (dict "Term" $term "Page" .Page "Pages" $pages "Count" (len $pages)) -}}
+  {{- end -}}
+{{- end -}}
+{{- return (sort $terms "Count" "desc") -}}

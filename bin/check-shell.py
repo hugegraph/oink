@@ -84,7 +84,7 @@ def check_sources() -> list[str]:
     docs_layout = (ROOT / "layouts/docs/baseof.html").read_text()
     blog_layout = (ROOT / "layouts/blog/baseof.html").read_text()
 
-    for marker in ("Home.Sections.ByWeight", 'Params.sidebar_root_for', "sidebar_root_menu"):
+    for marker in ('"discovery/pages.html" $site.Home.Sections).ByWeight', 'Params.sidebar_root_for', "sidebar_root_menu"):
         require(marker in root_roots, f"root set lost {marker}", errors)
     require('partial "shell/sidebar-root.html"' in root_entries
             and 'partialCached "shell/root-menu-roots.html"' in root_entries,
@@ -382,7 +382,7 @@ def check_sources() -> list[str]:
             and ".td-navbar-entry__description" not in navbar_styles
             and "min-width: 230px" in navbar_styles,
             "single-column panel styles regressed toward the mega panel", errors)
-    require(".ByCount" in taxonomy and "td-navbar-taxonomy-tag__count" in taxonomy,
+    require('"discovery/taxonomy.html"' in taxonomy and "td-navbar-taxonomy-tag__count" in taxonomy,
             "taxonomy panel lost count-descending tag chips", errors)
     require("flex-wrap: wrap" in navbar_styles and "flex-wrap: wrap" in blog_styles,
             "navbar or right-rail taxonomy terms are no longer tag clouds", errors)
@@ -609,7 +609,7 @@ def check_sources() -> list[str]:
             and 'partial "shell/breadcrumb-enabled.html"' in tax_head,
             "the taxonomy head no longer distinguishes the taxonomy tile from the "
             "breadcrumb-gated term kicker", errors)
-    require(".ByCount" in tax_cards
+    require('"discovery/taxonomy.html"' in tax_cards
             and '<a class="td-content-card td-taxonomy-card"' in tax_cards
             and '"kind" "term"' in tax_cards
             and "td-taxonomy-card__count" in tax_cards,
@@ -874,7 +874,7 @@ def check_series_sources() -> list[str]:
         source = (ROOT / template).read_text()
         require('partial "series-pages.html"' in source
                 and 'eq .Data.Plural "series"' in source
-                and ".Pages.ByDate.Reverse" in source,
+                and '"discovery/pages.html" .Pages).ByDate.Reverse' in source,
                 f"{template} no longer switches a series term to reading order", errors)
     require('where $pages "Params.series_weight"' in order
             and ".GroupByParam" not in order,

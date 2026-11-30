@@ -9,6 +9,7 @@
 {{- $current := .Data.Plural -}}
 {{- $items := slice -}}
 {{- range $plural, $taxonomy := .Site.Taxonomies -}}
+  {{- $taxonomy = partialCached "discovery/taxonomy.html" $taxonomy $page.Site.BaseURL $page.Language.Lang $plural -}}
   {{- if gt (len $taxonomy) 0 -}}
     {{- with $page.Site.GetPage (printf "/%s" $plural) -}}
       {{- $items = $items | append (dict

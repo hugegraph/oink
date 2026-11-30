@@ -81,7 +81,7 @@ default language's llms.txt even though Hugo publishes one per language. */ -}}
 
 {{/* Section index, if any --------------------------------------------- */ -}}
 
-{{ with .Pages -}}
+{{ with partial "discovery/pages.html" .Pages -}}
 
 {{ if $needSeparator }}
 ---

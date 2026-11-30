@@ -174,6 +174,70 @@ hugo --cleanDestinationDir --gc --minify --environment production \
 
 See [From scratch](https://oink.pgsty.com/docs/start/from-scratch/), [Add docs to a project](https://oink.pgsty.com/docs/start/add-docs/), and the [configuration reference](https://oink.pgsty.com/docs/customize/config/) for output formats and deployment.
 
+## Hidden articles
+
+Add `hidden: true` to an article's front matter, then build with your usual
+`hugo` command. Its URL, body, resources, translations and per-page reading
+outputs remain available. Automatic lists (including all four blog views),
+taxonomy counts, reading navigation, search, feeds, sitemap and aggregate
+Print/Markdown/LLMS outputs omit it. The page carries `noindex, follow`.
+
+```yaml
+---
+title: Preview notes
+hidden: true
+---
+```
+
+Set `hidden: false` or remove the flag and rebuild to restore discovery at the
+same URL. Translations included in the current Hugo build share the hidden
+state: if any is hidden, the whole group is hidden; an explicit conflicting
+`false` warns and stays hidden. Hugo's native
+`build: {list: never, render: always}` also works and receives the same
+translation/noindex handling. No preprocessing or extra dependency is needed.
+
+**Note:** Hugo entirely excludes draft, future-dated and expired pages from
+normal builds. A hidden setting only on an excluded translation cannot affect
+its published peers. Set `hidden: true` on each published translation, or
+inherit it from an applicable shared section `cascade`.
+
+Hidden applies to the page and its translations, not automatically to a
+section's descendants. To hide a whole subtree, use Hugo's section front
+matter `cascade: {hidden: true}`; otherwise public descendants remain eligible
+for global indexes such as search. Their breadcrumbs or section paths may
+still link to the hidden parent section.
+
+Hidden controls discovery, not access: manual links and `ref`/`relref` still
+work, and a public source repository still exposes the source. Custom templates
+that list pages should call `partial "discovery/pages.html" COLLECTION`;
+templates that use Hugo's unfiltered page collections bypass theme policy.
+
+<details>
+<summary>中文说明</summary>
+
+在文章 Front Matter 设置 `hidden: true`，照常运行 `hugo` 即可。文章原 URL、
+正文、资源、翻译及单篇阅读输出保持可用；自动博客列表（列表、卡片、表格、
+Gallery）、分类数量、前后篇、搜索、RSS、Sitemap 和聚合 Print/Markdown/LLMS
+输出均会排除该文章，页面带有 `noindex, follow`。
+
+设置 `hidden: false` 或删除该字段后重新构建，即可在原 URL 恢复公开发现。
+参与当前 Hugo 构建的翻译共享隐藏状态：任一版本隐藏时，整组一起隐藏；
+显式冲突会告警并保持隐藏。原生
+`build: {list: never, render: always}` 同样支持，无需预处理或额外依赖。
+
+**注意：** Hugo 默认完全排除草稿、未来发布及已过期的页面。如果隐藏配置
+只存在于这类被排除的译文中，已发布译文无法继承；请在每个已发布译文中
+同样设置 `hidden: true`，或从共同适用的栏目 `cascade` 继承该配置。
+
+Hidden 作用于当前页面及其翻译，不自动隐藏整个栏目后代。整段隐藏请在栏目
+Front Matter 使用 Hugo 原生 `cascade: {hidden: true}`；否则未隐藏的后代仍可
+进入站内搜索等全局索引，其面包屑或栏目路径仍可能链接到隐藏的父栏目。
+
+Hidden 不是访问控制：手工链接、`ref`/`relref` 仍有效，公开源码仍可读取。
+自定义自动列表模板需通过 `partial "discovery/pages.html" COLLECTION` 过滤。
+
+</details>
+
 ## Documentation
 
 | Resource | Purpose |

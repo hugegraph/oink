@@ -1,6 +1,6 @@
 {{- /* Order weighted members first, then unweighted members by ascending date;
        Path breaks ties. */ -}}
-{{- $pages := .Pages -}}
+{{- $pages := partial "discovery/pages.html" .Pages -}}
 {{- $ordered := slice -}}
 {{- $dateLayout := "2006-01-02T15:04:05.999999999Z07:00" -}}
 

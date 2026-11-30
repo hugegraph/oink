@@ -2,14 +2,18 @@
 {{ $taxo := .taxo -}}
 {{ $title := .title -}}
 {{ if isset $context.Site.Taxonomies (lower $taxo) -}}
-  {{ $taxonomy := index $context.Site.Taxonomies (lower $taxo) -}}
+  {{ $taxonomy := partialCached "discovery/taxonomy.html" (index $context.Site.Taxonomies (lower $taxo)) $context.Site.BaseURL $context.Language.Lang (lower $taxo) -}}
+  {{- /* Keep the original taxonomy map's key order, including Unicode keys;
+       sort by title or the language collator would change ordinary clouds. */ -}}
+  {{ $byTerm := newScratch -}}
+  {{ range $taxonomy }}{{ $byTerm.SetInMap "terms" .Term . }}{{ end -}}
   {{ if (gt (len $taxonomy) 0) -}}
     <div class="taxonomy td-taxonomy-terms-cloud taxo-{{ urlize $taxo }}">
       {{ with $title -}}
         <h5 class="td-taxonomy-title">{{ . }}</h5>
       {{ end -}}
       <ul class="td-taxonomy-terms">
-        {{ range $taxonomy -}}
+        {{ range $byTerm.Get "terms" -}}
           <li><a class="td-taxonomy-term" href="{{ .Page.Permalink }}" data-td-taxonomy-term="{{ urlize .Page.Title }}"><span class="td-taxonomy-label">{{ .Page.Title }}</span><span class="td-taxonomy-count">{{ .Count }}</span></a></li>
         {{ end -}}
       </ul>

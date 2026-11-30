@@ -4,7 +4,7 @@
 {{- $entries := slice -}}
 {{- $seen := newScratch -}}
 
-{{- range $site.Home.Sections.ByWeight -}}
+{{- range (partial "discovery/pages.html" $site.Home.Sections).ByWeight -}}
   {{- if and .RelPermalink (not .Params.sidebar_divider) (ne .Params.sidebar_root_menu false) -}}
     {{- $key := .RelPermalink -}}
     {{- if not ($seen.Get $key) -}}
@@ -14,7 +14,7 @@
   {{- end -}}
 {{- end -}}
 
-{{- $selfRoots := where $site.Pages "Params.sidebar_root_for" "self" -}}
+{{- $selfRoots := partial "discovery/pages.html" (where $site.Pages "Params.sidebar_root_for" "self") -}}
 {{- range $selfRoots.ByWeight -}}
   {{- if and .IsSection .RelPermalink (not .Params.sidebar_divider) (ne .Params.sidebar_root_menu false) -}}
     {{- $key := .RelPermalink -}}

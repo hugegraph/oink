@@ -23,6 +23,7 @@
     {{ $pages = (where $pages ".Params.hide_summary" "!=" true) -}}
     {{ $pages = (where $pages ".Params.sidebar_divider" "!=" true) -}}
 {{ end -}}
+{{ $pages = partial "discovery/pages.html" $pages -}}
 {{ if not (or $page.Params.no_list (eq (len $pages) 0)) -}}
 {{ $mode := partial "validate.html" (dict
     "value" (partial "ui-param.html" (dict "page" $page "key" "section_index")) "kind" "enum"

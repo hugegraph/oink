@@ -1,0 +1,4 @@
+{{- /* The view switch and rendered archive must use the same collection. */ -}}
+{{- $pages := .Pages -}}
+{{- if and .Parent .Parent.IsHome }}{{ $pages = .RegularPagesRecursive }}{{ end -}}
+{{- return (partial "discovery/pages.html" $pages) -}}
