@@ -621,6 +621,9 @@
         "description": {
           "description": "Read by the theme's templates; no declared default."
         },
+        "encrypted": {
+          "description": "Read by the theme's templates; no declared default."
+        },
         "footer_center_info": {
           "description": "Read by the theme's templates; no declared default."
         },

@@ -1,4 +1,8 @@
 {{- $home := dict -}}
+{{- if partial "encrypted/enabled.html" . -}}
+  {{- $valid := partialCached "encrypted/check.html" . .Site.BaseURL .Language.Lang .Path -}}
+  {{- return (dict "sections" slice) -}}
+{{- end -}}
 {{- with index hugo.Data "home" -}}
   {{- with index . $.Site.Language.Lang -}}
     {{- $home = . -}}

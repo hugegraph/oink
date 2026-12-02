@@ -17,7 +17,9 @@
     {{ partial "shell/blog-meta.html" (dict "page" $p "terms" true) }}
     {{- $featuredImage := partial "featured-image-src.html" $p -}}
     {{- $summary := "" -}}
-    {{- if $isExternal -}}
+    {{- if partial "encrypted/enabled.html" $p -}}
+      {{- $summary = partial "encrypted/summary.html" $p -}}
+    {{- else if $isExternal -}}
       {{- $summary = $p.Description | default $p.RawSummary | plainify | htmlUnescape -}}
     {{- else -}}
       {{- $summary = $p.Plain | htmlUnescape | truncate 250 -}}

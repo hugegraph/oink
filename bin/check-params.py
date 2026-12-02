@@ -38,6 +38,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 KEY_SHAPE = re.compile(r"^[a-z][a-z0-9_]*$")
 
+# Hugo owns this legacy spelling. The encrypted route audit must inspect its
+# native precedence; it is not a new theme parameter or a general naming escape.
+NATIVE_PAGE_READS = {"_build": {"layouts/_partials/encrypted/preflight.html"}}
+
 # Maps that keep their nested shape because the feature has several settings.
 # Everything else nested under params must be flat.
 KEPT_MAPS = {
@@ -414,9 +418,10 @@ def check_shapes(site: dict[str, set[str]], page: dict[str, set[str]]) -> list[s
             )
     for key, files in sorted(page.items()):
         first = key.split(".")[0]
+        native_read = key in NATIVE_PAGE_READS and files <= NATIVE_PAGE_READS[key]
         for segment in key.split("."):
             require(
-                KEY_SHAPE.match(segment) is not None,
+                KEY_SHAPE.match(segment) is not None or native_read,
                 f"front matter key {key} is not snake_case (read in {sorted(files)[0]})",
                 errors,
             )
@@ -746,7 +751,7 @@ def check_diagram_endpoints(hugo: str) -> list[str]:
 
 
 def check_no_errorf() -> list[str]:
-    """Author input warns and falls back without aborting the build."""
+    """Presentation settings fall back; protection must instead fail closed."""
     errors: list[str] = []
     pattern = re.compile(r"\berrorf\s+\"")
     for root in (ROOT / "layouts", ROOT / "assets" / "json"):
@@ -756,6 +761,12 @@ def check_no_errorf() -> list[str]:
             hits = len(pattern.findall(path.read_text(encoding="utf-8", errors="ignore")))
             if hits:
                 relative = path.relative_to(ROOT).as_posix()
+                # A warning/plaintext fallback would defeat explicit body
+                # protection. These security boundaries are exercised by
+                # check-encrypted.py and test_encrypted_policy.py.
+                if (relative.startswith("layouts/_partials/encrypted/")
+                        or relative == "layouts/_shortcodes/include.html"):
+                    continue
                 require(False, f"{relative} calls errorf {hits}x; warn and fall back instead", errors)
     return errors
 

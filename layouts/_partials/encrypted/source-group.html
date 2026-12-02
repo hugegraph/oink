@@ -1,0 +1,29 @@
+{{- /* Mirror Hugo's basic path normalization and content NameNoIdentifier.
+     Wrappers may contain dots. Only the rightmost bare language is consumed;
+     other unknown dotted name segments remain part of the page name. */ -}}
+{{- $path := lower (replace .path " " "-") -}}
+{{- $stem := strings.TrimSuffix (path.Ext $path) $path -}}
+{{- $name := path.Base $stem -}}
+{{- $head := index (split $name ".") 0 -}}
+{{- $parts := slice $head -}}
+{{- if strings.Contains $name "." -}}
+  {{- $tail := strings.TrimPrefix (printf "%s." $head) $name -}}
+  {{- range findRE `(?s)(?:_.+?_|[^.]*)\.` (printf "%s." $tail) -}}
+    {{- $parts = $parts | append (strings.TrimSuffix "." .) -}}
+  {{- end -}}
+{{- end -}}
+{{- $cut := len $parts -}}
+{{- $languageFound := false -}}
+{{- if gt $cut 1 -}}
+  {{- range $i := seq (sub $cut 1) -1 1 -}}
+    {{- $part := index $parts $i -}}
+    {{- if or (eq $part "baseof") (and (gt (len $part) 2) (hasPrefix $part "_") (hasSuffix $part "_")) -}}
+      {{- $cut = $i -}}
+    {{- else if and (not $languageFound) (in $.languages $part) -}}
+      {{- $cut = $i -}}{{- $languageFound = true -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $name = delimit (first $cut $parts) "." -}}
+{{- if in (slice "index" "_index") $name }}{{ $name = "" }}{{ end -}}
+{{- return (path.Join "/" (path.Dir $stem) $name) -}}

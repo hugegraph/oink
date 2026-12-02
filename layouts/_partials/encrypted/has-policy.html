@@ -1,0 +1,10 @@
+{{- /* Detect directives without reimplementing Hugo's cascade matcher. */ -}}
+{{- $found := false -}}
+{{- if reflect.IsMap . -}}
+  {{- range $key, $value := . -}}
+    {{- if or (in (slice "password" "password_env" "encrypted") (lower $key)) (partial "encrypted/has-policy.html" $value) }}{{ $found = true }}{{ break }}{{ end -}}
+  {{- end -}}
+{{- else if reflect.IsSlice . -}}
+  {{- range . }}{{ if partial "encrypted/has-policy.html" . }}{{ $found = true }}{{ break }}{{ end }}{{ end -}}
+{{- end -}}
+{{- return $found -}}

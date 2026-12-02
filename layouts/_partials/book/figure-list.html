@@ -6,6 +6,7 @@
 {{- $root := partial "shell/sidebar-root.html" $page -}}
 {{- $sequence := partialCached "shell/nav-flatten.html" (dict "page" $page "root" $root) $page.Site.BaseURL $root.RelPermalink $page.Site.Language.Lang $page.Type -}}
 {{- range $sequence -}}
+  {{- if partial "encrypted/enabled.html" . }}{{ continue }}{{ end -}}
   {{- if eq . $page }}{{ continue }}{{ end -}}
   {{- /* Rendering a sibling registers its numbered targets. Hugo renders the
        pages of one output format in parallel, so that sibling may be

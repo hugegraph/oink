@@ -1,0 +1,39 @@
+{{- /* This check never renders Content. It also protects pages that have no
+     HTML output, including unlisted/headless bundles. */ -}}
+{{- $build := partialCached "encrypted/build-context.html" . .Site.BaseURL .Language.Lang -}}
+{{- if $build.blocked }}{{ return false }}{{ end -}}
+{{- $state := partialCached "encrypted/state.html" . .Site.BaseURL .Language.Lang .Path -}}
+{{- if not $state.enabled }}{{ return true }}{{ end -}}
+{{- $valid := $state.valid -}}
+{{- if not $build.configured -}}
+  {{- errorf "encrypted site: set params.encrypted to true and build with oink-encrypt" -}}
+  {{- $valid = false -}}
+{{- end -}}
+{{- if or .IsHome (eq .Layout "landing") -}}
+  {{- errorf "encrypted page %s: home and Landing layouts are unsupported; use an article layout" .Path -}}
+  {{- $valid = false -}}
+{{- end -}}
+{{- if .Resources -}}
+  {{- errorf "encrypted page %s: remove page resources; body encryption does not protect attachments" .Path -}}
+  {{- $valid = false -}}
+{{- end -}}
+{{- if or (and .Params.images (partial "images-authored.html" .)) .Params.audio .Params.videos -}}
+  {{- errorf "encrypted page %s: remove authored media; body encryption does not protect attachments" .Path -}}
+  {{- $valid = false -}}
+{{- end -}}
+{{- $endpoint := os.Getenv "HUGO_OINK_ENCRYPT_URL" -}}
+{{- $token := os.Getenv "HUGO_OINK_ENCRYPT_TOKEN" -}}
+{{- if or (not (findRE `^http://127\.0\.0\.1:[0-9]+/encrypt$` $endpoint)) (not $token) -}}
+  {{- errorf "encrypted page %s: build with oink-encrypt; ordinary Hugo must not publish protected content" .Path -}}
+  {{- $valid = false -}}
+{{- else if $valid -}}
+  {{- $request := dict "validate" true "password" $state.password "passwordEnv" $state.environment -}}
+  {{- $result := try (resources.GetRemote $endpoint (dict "method" "POST"
+      "body" ($request | jsonify) "headers" (dict "Content-Type" "application/json"
+      "X-Oink-Token" $token "Cache-Control" "no-store"))) -}}
+  {{- if or $result.Err (not $result.Value) -}}
+    {{- errorf "encrypted page %s: encryption failed; no plaintext fallback" .Path -}}
+    {{- $valid = false -}}
+  {{- end -}}
+{{- end -}}
+{{- return $valid -}}

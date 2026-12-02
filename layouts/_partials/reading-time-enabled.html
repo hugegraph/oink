@@ -1,5 +1,6 @@
 {{- /* Resolve the reading-time switch: params.ui.reading_time (boolean, off by
      default) with a front matter reading_time override. */ -}}
+{{- if partial "encrypted/enabled.html" . }}{{ return false }}{{ end -}}
 {{- $enabled := partial "validate.html" (dict
     "value" (index .Site.Params.ui "reading_time") "kind" "bool"
     "fallback" false "key" "params.ui.reading_time") -}}

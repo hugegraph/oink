@@ -1,0 +1,35 @@
+{{- $state := partialCached "encrypted/state.html" . .Site.BaseURL .Language.Lang .Path -}}
+{{- $endpoint := os.Getenv "HUGO_OINK_ENCRYPT_URL" -}}
+{{- $token := os.Getenv "HUGO_OINK_ENCRYPT_TOKEN" -}}
+{{- $payload := false -}}
+{{- if partialCached "encrypted/check.html" . .Site.BaseURL .Language.Lang .Path -}}
+  {{- /* Content remains in memory. Both request and response disable Hugo's
+       HTTP cache; the helper also isolates the whole build and its caches. */ -}}
+  {{- $content := .Content -}}
+  {{- partial "code/register-rendered-ids.html" (dict "page" . "content" $content) -}}
+  {{- partial "content/register-derived.html" (dict "page" . "html" $content "raw" .RawContent) -}}
+  {{- /* These runtimes accept resource URLs inside their own DSL/JSON. The
+       first body-only version does not publish those unprotected resources
+       or send decrypted diagrams to a remote renderer. */ -}}
+  {{- range (slice "hasSwagger" "hasMarkmap" "hasMermaid" "hasPlantuml" "hasMap" "hasEcharts" "hasInfographic" "hasAsciinema" "hasDrawio") -}}
+    {{- if $.Store.Get . }}{{ errorf "encrypted page %s: dynamic diagrams and resource components are not supported" $.Path }}{{ end -}}
+  {{- end -}}
+  {{- $request := dict "path" .RelPermalink "baseURL" .Site.BaseURL "password" $state.password
+      "passwordEnv" $state.environment "content" $content -}}
+  {{- $result := try (resources.GetRemote $endpoint (dict "method" "POST"
+      "body" ($request | jsonify) "headers" (dict "Content-Type" "application/json"
+      "X-Oink-Token" $token "Cache-Control" "no-store"))) -}}
+  {{- if $result.Err -}}
+    {{- errorf "encrypted page %s: encryption failed; no plaintext fallback" .Path -}}
+  {{- else -}}
+  {{- with $result.Value -}}
+    {{- $result := try (transform.Unmarshal .Content) -}}
+    {{- if $result.Err -}}
+      {{- errorf "encrypted page %s: invalid encryption response" $.Path -}}
+    {{- else }}{{ $payload = $result.Value }}{{ end -}}
+  {{- else -}}
+    {{- errorf "encrypted page %s: encryption service returned no content" .Path -}}
+  {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- return (partial "encrypted/form.html" (dict "page" . "payload" $payload)) -}}

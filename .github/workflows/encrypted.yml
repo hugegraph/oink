@@ -1,0 +1,91 @@
+name: Encrypted articles
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+
+jobs:
+  checks:
+    name: Encryption and publication safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - uses: peaceiris/actions-hugo@v3
+        with:
+          hugo-version: latest
+
+      - name: Record build tool versions
+        run: |
+          go version
+          hugo version
+
+      - name: Test standard-library encryption and isolated publication
+        run: go test -race bin/oink-encrypt.go bin/oink-encrypt_test.go
+
+      - name: Check multilingual policy and include boundaries
+        run: python3 tests/test_encrypted_policy.py
+
+      - name: Scan real Hugo outputs and failed builds
+        shell: bash
+        run: |
+          helper="$RUNNER_TEMP/oink-encrypt"
+          go build -trimpath -o "$helper" bin/oink-encrypt.go
+          python3 bin/check-encrypted.py --hugo hugo --helper "$helper"
+
+  binaries:
+    name: Standalone encryption helpers
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Cross-compile without runtime dependencies
+        shell: bash
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          artifacts="$RUNNER_TEMP/oink-encrypt-binaries"
+          mkdir -p "$artifacts"
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            target_os="${target%/*}"
+            target_arch="${target#*/}"
+            name="oink-encrypt-$target_os-$target_arch"
+            if [ "$target_os" = windows ]; then name="$name.exe"; fi
+            GOOS="$target_os" GOARCH="$target_arch" \
+              go build -trimpath -ldflags='-s -w' -o "$artifacts/$name" bin/oink-encrypt.go
+          done
+          cd "$artifacts"
+          sha256sum oink-encrypt-* > SHA256SUMS
+
+      # This directory contains only executables and checksums. Source sites,
+      # Hugo caches and the helper's private build directories are never artifacts.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oink-encrypt-binaries
+          path: ${{ runner.temp }}/oink-encrypt-binaries/
+          if-no-files-found: error
+          retention-days: 14

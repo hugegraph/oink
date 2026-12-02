@@ -25,29 +25,82 @@
 {{- if $file -}}
 {{- $content := "" -}}
 {{- $found := false -}}
+{{- $blocked := false -}}
 {{- if not (hasPrefix $file "/") -}}
-  {{- with .Page.Resources.Get $file }}{{ $content = .Content }}{{ $found = true }}{{ end -}}
+  {{- with .Page.Resources.Get $file -}}
+    {{- if and (eq .ResourceType "page") (partial "encrypted/enabled.html" .) -}}
+      {{- $blocked = true -}}
+    {{- else }}{{ $content = .Content }}{{ end -}}
+    {{- $found = true -}}
+  {{- end -}}
   {{- if not $found }}{{ with resources.Get $file }}{{ $content = .Content }}{{ $found = true }}{{ end }}{{ end -}}
 {{- end -}}
 {{- if not $found -}}
   {{- /* The content root is derived from the page file, so a site with a
          custom contentDir (e.g. `docs`) resolves correctly too. */ -}}
   {{- $path := "" -}}
+  {{- $reference := "" -}}
   {{- with .Page.File -}}
     {{- /* os.ReadFile / fileExists only accept project-relative paths. */ -}}
     {{- $contentRoot := strings.TrimPrefix (add hugo.WorkingDir "/") (strings.TrimSuffix .Path .Filename) -}}
     {{- if hasPrefix $file "/" -}}
       {{- $path = path.Join $contentRoot (strings.TrimPrefix "/" $file) -}}
+      {{- $reference = $file -}}
     {{- else -}}
       {{- $path = path.Join $contentRoot (path.Dir .Path) $file -}}
+      {{- $reference = path.Join "/" (path.Dir .Path) $file -}}
     {{- end -}}
   {{- end -}}
   {{- if fileExists $path -}}
-    {{- $content = os.ReadFile $path -}}
+    {{- /* GetPage also resolves build.list=never pages. Match the physical
+         source across languages: GetPage alone falls back to its own locale.
+         A whole page omitted from this build has no resolved policy; an
+         encrypted site must not include it as an unchecked raw file. */ -}}
+    {{- $resolved := false -}}
+    {{- $filename := replace (path.Join hugo.WorkingDir $path) "\\" "/" -}}
+    {{- range hugo.Sites -}}
+      {{- with .GetPage $reference -}}
+        {{- if partial "encrypted/enabled.html" . }}{{ $blocked = true }}{{ end -}}
+        {{- if and .File (eq (replace .File.Filename "\\" "/") $filename) -}}
+          {{- $resolved = true -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+    {{- if and (not $resolved) (partial "encrypted/enabled.html" .Page) }}{{ $blocked = true }}{{ end -}}
+    {{- if not $blocked -}}
+      {{- $content = os.ReadFile $path -}}
+      {{- if not $resolved -}}
+        {{- $build := partialCached "encrypted/build-context.html" .Page .Page.Site.BaseURL .Page.Language.Lang -}}
+        {{- $sourcePath := $path -}}
+        {{- range $build.catalog.files -}}
+          {{- if eq (replace .filename "\\" "/") $filename }}{{ $sourcePath = .path }}{{ break }}{{ end -}}
+        {{- end -}}
+        {{- $blocked = or $build.blocked (and $build.configured (partial "encrypted/is-page-source.html" (dict "path" $sourcePath "suffixes" $build.catalog.suffixes))) -}}
+        {{- $header := strings.TrimSpace (strings.TrimPrefix "\ufeff" $content) -}}
+        {{- if and (not $blocked) (findRE `^(---|\+\+\+|#\+|\{\s*["}])` $header) -}}
+          {{- /* Public non-page snippets remain usable in encrypted sites too.
+               Reuse the decoder so protection directives are never copied. */ -}}
+          {{- $source := partial "encrypted/source-params.html" (dict "content" $content) -}}
+          {{- $blocked = not $source.valid -}}
+          {{- $policy := $source.params -}}
+          {{- if isset $policy "password" -}}
+            {{- if or (ne (printf "%T" $policy.password) "string") (ne $policy.password "") }}{{ $blocked = true }}{{ end -}}
+          {{- end -}}
+          {{- if isset $policy "password_env" }}{{ $blocked = true }}{{ end -}}
+          {{- if isset $policy "encrypted" -}}
+            {{- if or (ne (printf "%T" $policy.encrypted) "bool") $policy.encrypted }}{{ $blocked = true }}{{ end -}}
+          {{- end -}}
+          {{- if partial "encrypted/has-policy.html" $policy.cascade }}{{ $blocked = true }}{{ end -}}
+        {{- end -}}
+        {{- if $blocked }}{{ $content = "" }}{{ end -}}
+      {{- end -}}
+    {{- end -}}
     {{- $found = true -}}
   {{- end -}}
 {{- end -}}
-{{- if not $found -}}
+{{- if $blocked -}}
+  {{- errorf "include at %s: protected or unpublished page sources cannot be included; link to the page instead" .Position -}}
+{{- else if not $found -}}
   {{- warnf "shortcode %q: file %q was not found (page resources, assets, or content/) at %s; including nothing" .Name $file .Position -}}
 {{- else if $code -}}
   {{- $format := lower (.Page.Store.Get "tdOutputFormat" | default "html") -}}

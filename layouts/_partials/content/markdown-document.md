@@ -52,7 +52,12 @@ default language's llms.txt even though Hugo publishes one per language. */ -}}
 
 {{/* Page content ------------------------------------------------------ */ -}}
 
-{{ $body := .RenderShortcodes | strings.TrimSpace -}}
+{{ $body := "" -}}
+{{ if partial "encrypted/enabled.html" . -}}
+  {{ $body = printf "[%s](%s)" (T "ui_encrypted_title") .Permalink -}}
+{{ else -}}
+  {{ $body = .RenderShortcodes | strings.TrimSpace -}}
+{{ end -}}
 {{ if .IsHome -}}
   {{ with partial "landing/text.html" (dict "page" . "data" (partial "landing/home-data.html" .) "presetTilesOnly" true) -}}
     {{ $body = printf "%s\n\n%s" $body . | strings.TrimSpace -}}

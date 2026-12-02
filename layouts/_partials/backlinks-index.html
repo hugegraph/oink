@@ -19,6 +19,7 @@
 {{- $scratch := newScratch -}}
 {{- range $source := where $site.Pages "Kind" "in" (slice "home" "section" "page") -}}
   {{- if not $source.RelPermalink }}{{ continue }}{{ end -}}
+  {{- if partial "encrypted/enabled.html" $source }}{{ continue }}{{ end -}}
   {{- $clean := $source.RawContent -}}
   {{- $clean = replaceRE "(?s)```+.*?```+" " " $clean -}}
   {{- $clean = replaceRE "(?s)~~~+.*?~~~+" " " $clean -}}

@@ -1,0 +1,2 @@
+{{- /* Only explicitly authored public metadata, never a <!--more--> excerpt. */ -}}
+{{- return (or .Description .Params.summary "" | plainify | htmlUnescape | strings.TrimSpace) -}}

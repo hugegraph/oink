@@ -1,0 +1,24 @@
+{{- /* Draft/future/expired translations have no Page. The authenticated helper
+     supplies exact mounted source names; Hugo still decodes their metadata. */ -}}
+{{- $page := .page -}}
+{{- $policies := slice -}}
+{{- if not $page.File }}{{ return $policies }}{{ end -}}
+{{- $build := partialCached "encrypted/build-context.html" $page $page.Site.BaseURL $page.Language.Lang -}}
+{{- if not $build.ready }}{{ return $policies }}{{ end -}}
+{{- $known := dict -}}
+{{- range .pages }}{{ with .File }}{{ $known = merge $known (dict (replace .Filename `\` "/") true) }}{{ end }}{{ end -}}
+{{- $key := $page.TranslationKey -}}
+{{- range $build.catalog.files -}}
+  {{- $physical := replace .filename `\` "/" -}}
+  {{- if isset $known $physical }}{{ continue }}{{ end -}}
+  {{- if not (partial "encrypted/is-page-source.html" (dict "path" .path "suffixes" $build.catalog.suffixes)) }}{{ continue }}{{ end -}}
+  {{- $stem := partial "encrypted/source-group.html" (dict "path" .path "languages" $build.catalog.languages) -}}
+  {{- $source := partialCached "encrypted/source-params.html" . $physical -}}
+  {{- if not $source.valid -}}
+    {{- errorf "encrypted translation %s: cannot verify source policy" $page.Path -}}
+    {{- $policies = $policies | append (dict "Params" (dict) "valid" false) -}}
+  {{- else if eq ($source.params.translationkey | default $stem) $key -}}
+    {{- $policies = $policies | append (dict "Params" $source.params "valid" true) -}}
+  {{- end -}}
+{{- end -}}
+{{- return $policies -}}

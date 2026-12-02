@@ -3,7 +3,7 @@
 <html{{ partial "shell/document-attrs.html" (dict "page" .) }}>
   <head>{{ partial "head.html" . }}</head>
   {{ $toc := "" -}}
-  {{ if not .Params.notoc }}{{ $toc = .TableOfContents }}{{ end -}}
+  {{ if and (not .Params.notoc) (not (partial "encrypted/enabled.html" .)) }}{{ $toc = .TableOfContents }}{{ end -}}
   {{ $hasToc := and $toc (ne $toc `<nav id="TableOfContents"></nav>`) -}}
   {{ $sidebarMetrics := partial "shell/sidebar-metrics.html" (dict "page" .) -}}
   {{ $sidebarMin := $sidebarMetrics.min -}}

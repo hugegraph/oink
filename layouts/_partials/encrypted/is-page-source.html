@@ -1,0 +1,3 @@
+{{- /* The helper reads Hugo's resolved contentTypes/mediaTypes configuration,
+     including custom suffixes. Never infer content formats from a fixed list. */ -}}
+{{- return (in .suffixes (lower (path.Ext .path))) -}}

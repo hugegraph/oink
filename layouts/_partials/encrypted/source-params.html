@@ -1,0 +1,89 @@
+{{- /* Frame front matter only; Hugo's native decoder owns YAML/TOML/JSON.
+     Unbuilt translations have no Page, so their policy cannot come from Params.
+     Include may supply content it already read through its constrained resolver.
+     Never print either the input or the returned dictionary. */ -}}
+{{- $source := "" -}}
+{{- $valid := false -}}
+{{- if isset . "content" -}}
+  {{- if eq (printf "%T" .content) "string" }}{{ $source = .content }}{{ $valid = true }}{{ end -}}
+{{- else -}}
+  {{- $response := try (resources.GetRemote (os.Getenv "HUGO_OINK_ENCRYPT_URL")
+      (dict "method" "POST" "body" (dict "source" .filename | jsonify)
+      "headers" (dict "Content-Type" "application/json" "X-Oink-Token" (os.Getenv "HUGO_OINK_ENCRYPT_TOKEN") "Cache-Control" "no-store"))) -}}
+  {{- if and (not $response.Err) $response.Value -}}
+    {{- $data := try (transform.Unmarshal $response.Value.Content) -}}
+    {{- if and (not $data.Err) (reflect.IsMap $data.Value) (isset $data.Value "source") (eq (printf "%T" $data.Value.source) "string") -}}
+      {{- $source = $data.Value.source -}}
+      {{- $valid = or (ne $source "") (.empty | default false) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $prefixFull := ge (len $source) 16777216 -}}
+{{- $source = strings.TrimSpace (strings.TrimPrefix "\ufeff" $source) -}}
+{{- if and $prefixFull (not $source) }}{{ $valid = false }}{{ end -}}
+{{- $format := "" -}}
+{{- $header := "" -}}
+{{- $framed := false -}}
+{{- if or (hasPrefix $source "---") (hasPrefix $source "+++") -}}
+  {{- $delimiter := substr $source 0 3 -}}
+  {{- $format = cond (eq $delimiter "---") "yaml" "toml" -}}
+  {{- $lines := slice -}}
+  {{- /* Hugo permits metadata immediately after the opening three bytes.
+       Only a delimiter at column zero on a later line ends the header. */ -}}
+  {{- range $i, $line := split (substr $source 3) "\n" -}}
+    {{- if and $i (hasPrefix $line $delimiter) }}{{ $framed = true }}{{ break }}{{ end -}}
+    {{- $lines = $lines | append $line -}}
+  {{- end -}}
+  {{- $header = delimit $lines "\n" -}}
+{{- else if hasPrefix $source "{" -}}
+  {{- /* This is the same brace/quote/escape framing as Hugo's page lexer;
+       the complete framed object is still decoded by transform.Unmarshal. */ -}}
+  {{- $format = "json" -}}
+  {{- $depth := 0 -}}{{- $quoted := false -}}{{- $escaped := false -}}{{- $chars := slice -}}
+  {{- range findRE `(?s).{1,512}` $source -}}
+    {{- range findRE `(?s).` . -}}
+      {{- $chars = $chars | append . -}}
+      {{- if $escaped }}{{ $escaped = false -}}
+      {{- else if eq . `\` }}{{ $escaped = true -}}
+      {{- else if eq . `"` }}{{ $quoted = not $quoted -}}
+      {{- else if not $quoted -}}
+        {{- if eq . "{" }}{{ $depth = add $depth 1 }}{{ end -}}
+        {{- if eq . "}" }}{{ $depth = sub $depth 1 }}{{ end -}}
+      {{- end -}}
+      {{- if eq $depth 0 }}{{ $framed = true }}{{ break }}{{ end -}}
+    {{- end -}}
+    {{- if $framed }}{{ break }}{{ end -}}
+  {{- end -}}
+  {{- $header = delimit $chars "" -}}
+{{- else if hasPrefix $source "#+" -}}
+  {{- /* Org front matter is recognized by Hugo regardless of the extension.
+       There is no native template decoder for it; never infer public policy. */ -}}
+  {{- $valid = false -}}
+{{- end -}}
+{{- $params := dict -}}
+{{- $nestedBuild := false -}}
+{{- if $format -}}
+  {{- if not $framed }}{{ $valid = false -}}
+  {{- else if strings.TrimSpace $header -}}
+    {{- $decoded := try (transform.Unmarshal (dict "format" $format) $header) -}}
+    {{- if or $decoded.Err (not (reflect.IsMap $decoded.Value)) }}{{ $valid = false -}}
+    {{- else -}}
+      {{- range $key, $value := $decoded.Value }}{{ $params = merge $params (dict (lower $key) $value) }}{{ end -}}
+      {{- with $params.params -}}
+        {{- if reflect.IsMap . -}}
+          {{- range $key, $value := . -}}
+            {{- $key = lower $key -}}
+            {{- /* Native Page.TranslationKey comes only from top-level metadata,
+                 even when a user param shadows the Params entry. */ -}}
+            {{- if eq $key "translationkey" }}{{ continue }}{{ end -}}
+            {{- if in (slice "build" "_build") $key }}{{ $nestedBuild = true }}{{ end -}}
+            {{- if and (in (slice "password" "password_env" "encrypted") $key) (isset $params $key) (ne (jsonify (index $params $key)) (jsonify $value)) }}{{ $valid = false }}{{ end -}}
+            {{- $params = merge $params (dict $key $value) -}}
+          {{- end -}}
+        {{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if and (isset $params "translationkey") (ne (printf "%T" $params.translationkey) "string") }}{{ $valid = false }}{{ end -}}
+{{- return (dict "valid" $valid "params" $params "nestedBuild" $nestedBuild) -}}

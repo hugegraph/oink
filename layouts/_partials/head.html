@@ -1,4 +1,5 @@
 {{/* cSpell:ignore docsearch opengraph outputformat */ -}}
+{{- partialCached "encrypted/preflight.html" . "encrypted-preflight" -}}
 <meta charset="utf-8">
 {{ partial "compare/bootstrap.html" . -}}
 <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
@@ -147,9 +148,13 @@ rendered, so read that instead of re-deriving it from the output-format lists. *
 </title>
 <meta name="description" content="{{ partial "page-description.html" . }}">
 {{ partial "seo-alternates.html" . -}}
+{{ if partial "encrypted/enabled.html" . -}}
+{{ partial "encrypted/metadata.html" . -}}
+{{ else -}}
 {{ partial "opengraph.html" . -}}
 {{ partial "schema.html" . -}}
 {{ partial "twitter_cards.html" . -}}
+{{ end -}}
 {{ partialCached "head-css.html" . (printf "head-css-%s-%s" .Site.BaseURL .Site.Language.Direction) -}}
 {{ partialCached "font-roles.html" . (printf "font-roles-%s-%s" .Site.BaseURL .Site.Language.Lang) -}}
 {{ partial "theme-color.html" . -}}

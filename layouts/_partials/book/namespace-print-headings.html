@@ -3,6 +3,7 @@
        document; explicit fig/tbl/eq and authored anchors remain byte-stable
        unless an author declares a page-local ID with data-td-print-local. */ -}}
 {{- $page := .page -}}
+{{- if partial "encrypted/enabled.html" $page }}{{ return .content }}{{ end -}}
 {{- $content := printf "%s" .content -}}
 {{- $anchors := slice -}}
 {{- range $page.Fragments.Identifiers }}{{ $anchors = $anchors | append . }}{{ end -}}

@@ -1,7 +1,9 @@
 {{- $link := partial "content/manual-link.html" . -}}
 {{- $external := not (not (findRE "^https?://" $link)) -}}
-{{- $summary := .Description | default .RawSummary | plainify | htmlUnescape -}}
-{{- if and (not $summary) (not $external) }}{{ $summary = .Plain | htmlUnescape | truncate 160 }}{{ end -}}
+{{- $protected := partial "encrypted/enabled.html" . -}}
+{{- $summary := "" -}}
+{{- if $protected }}{{ $summary = partial "encrypted/summary.html" . }}{{ else }}{{ $summary = .Description | default .RawSummary | plainify | htmlUnescape }}{{ end -}}
+{{- if and (not $protected) (not $summary) (not $external) }}{{ $summary = .Plain | htmlUnescape | truncate 160 }}{{ end -}}
 {{- $summary = $summary | truncate 200 -}}
 {{- $image := (partialCached "featured-image-resolve.html" . .Site.BaseURL .Language.Lang .RelPermalink).media -}}
 {{- $src := $image.src -}}

@@ -3,6 +3,10 @@
        computing the variants in a fixed order keeps tdBookAggregate local to
        this coordinator instead of racing two differently keyed partials. */ -}}
 {{- $page := .page -}}
+{{- if partial "encrypted/enabled.html" $page -}}
+  {{- $notice := printf `<p><a href="%s">%s</a></p>` ($page.RelPermalink | htmlEscape) (T "ui_encrypted_title" | htmlEscape) | safeHTML -}}
+  {{- return (dict "plain" $notice "book" $notice "plainHeadings" (slice) "bookHeadings" (slice)) -}}
+{{- end -}}
 {{- $page.Store.Set "tdOutputFormat" "print" -}}
 {{- $page.Store.Delete "tdBookAggregate" -}}
 {{- $plain := $page.RenderString (dict "display" "block") $page.RawContent -}}

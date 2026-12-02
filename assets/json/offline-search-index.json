@@ -11,6 +11,12 @@
 {{- range $pages -}}
 {{- if .Params.search_exclude }}{{ continue }}{{ end -}}
 {{- if or (not .RelPermalink) .Params.sidebar_divider }}{{ continue }}{{ end -}}
+{{- if partial "encrypted/enabled.html" . -}}
+  {{- $metadata := partial "search/metadata.html" . -}}
+  {{- $summary := partial "encrypted/summary.html" . -}}
+  {{- $documents = $documents | append (merge $metadata (dict "ref" .RelPermalink "title" .Title "categories" (.Params.categories | default "") "tags" (.Params.tags | default "") "excerpt" $summary "description" $summary)) -}}
+  {{- continue -}}
+{{- end -}}
 {{- if not .RawContent }}{{ continue }}{{ end -}}
 {{- /* Site.Pages can retain the context of an earlier RSS/Print/Markdown
      traversal. Search reads semantic HTML and must not cache that output's
